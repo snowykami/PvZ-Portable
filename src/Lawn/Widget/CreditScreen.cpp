@@ -34,10 +34,14 @@
 #include "../../PvzpLib/EffectSystem.h"
 #include "../../PvzpLib/PvzpStringFile.h"
 #include "graphics/Font.h"
+#include <cmath>
 #include <optional>
 #include <format>
 #include <memory>
 #include <iterator>
+#include <sstream>
+#include <string>
+#include "paklib/PakInterface.h"
 #include "../../PvzpLib/PvzpLog.h"
 
 static constexpr float CREDIT_SCREEN_ANIM_RATE = 0.3f;
@@ -373,6 +377,7 @@ CreditScreen::CreditScreen(LawnApp* theApp)
 	{
 		mApp->SetMusicVolume(0.85);
 	}
+	LoadCustomTiming();
 }
 
 CreditScreen::~CreditScreen()
@@ -519,6 +524,84 @@ void CreditScreen::PreLoadCredits()
 	}
 }
 
+void CreditScreen::LoadCustomTiming()
+{
+	mCustomTiming.clear();
+	constexpr const char* kTimingPath = "sounds/custom/credits_timing.txt";
+	auto aFile = OpenPakFile(kTimingPath, "rb");
+	if (!aFile)
+		return;
+
+	if (p_fseek(aFile.get(), 0, SEEK_END) != 0)
+		return;
+	const int aRawSize = p_ftell(aFile.get());
+	constexpr int kMaxTimingFileBytes = 1024 * 1024;
+	if (aRawSize <= 0 || aRawSize > kMaxTimingFileBytes)
+		return;
+	if (p_fseek(aFile.get(), 0, SEEK_SET) != 0)
+		return;
+
+	const size_t aSize = static_cast<size_t>(aRawSize);
+	std::string aText(aSize, '\0');
+	if (p_fread(aText.data(), 1, aRawSize, aFile.get()) != aSize)
+		return;
+
+	auto parseWordType = [](const std::string& s, CreditWordType& out) -> bool {
+		if (s == "AA" || s == "WORD_AA") { out = CreditWordType::WORD_AA; return true; }
+		if (s == "EE" || s == "WORD_EE") { out = CreditWordType::WORD_EE; return true; }
+		if (s == "AW" || s == "WORD_AW") { out = CreditWordType::WORD_AW; return true; }
+		if (s == "OH" || s == "WORD_OH") { out = CreditWordType::WORD_OH; return true; }
+		if (s == "OFF" || s == "WORD_OFF") { out = CreditWordType::WORD_OFF; return true; }
+		return false;
+	};
+	auto parseBrainType = [](const std::string& s, CreditBrainType& out) -> bool {
+		if (s == "FLY_ON" || s == "BRAIN_FLY_ON") { out = CreditBrainType::BRAIN_FLY_ON; return true; }
+		if (s == "FAST_ON" || s == "BRAIN_FAST_ON") { out = CreditBrainType::BRAIN_FAST_ON; return true; }
+		if (s == "NEXT_WORD" || s == "BRAIN_NEXT_WORD") { out = CreditBrainType::BRAIN_NEXT_WORD; return true; }
+		if (s == "FAST_OFF" || s == "BRAIN_FAST_OFF") { out = CreditBrainType::BRAIN_FAST_OFF; return true; }
+		if (s == "FLY_OFF" || s == "BRAIN_FLY_OFF") { out = CreditBrainType::BRAIN_FLY_OFF; return true; }
+		if (s == "OFF" || s == "BRAIN_OFF") { out = CreditBrainType::BRAIN_OFF; return true; }
+		return false;
+	};
+
+	std::vector<CreditsTiming> aParsed;
+	std::istringstream aStream(aText);
+	std::string aLine;
+	while (std::getline(aStream, aLine))
+	{
+		const size_t aHash = aLine.find('#');
+		if (aHash != std::string::npos)
+			aLine.erase(aHash);
+
+		std::istringstream aLineStream(aLine);
+		float aFrame = 0.0f;
+		std::string aWordStr;
+		int aWordX = 0;
+		std::string aBrainStr;
+		if (!(aLineStream >> aFrame >> aWordStr >> aWordX >> aBrainStr))
+			continue;
+
+		CreditWordType aWordType = CreditWordType::WORD_OFF;
+		CreditBrainType aBrainType = CreditBrainType::BRAIN_OFF;
+		if (!parseWordType(aWordStr, aWordType) || !parseBrainType(aBrainStr, aBrainType))
+			continue;
+
+		if (!std::isfinite(aFrame) || aFrame <= 0.0f)
+			continue;
+
+		if (!aParsed.empty() && aFrame <= aParsed.back().mFrame)
+			continue;
+
+		aParsed.push_back(CreditsTiming{ aFrame, aWordType, aWordX, aBrainType });
+	}
+
+	if (aParsed.size() >= 2)
+	{
+		mCustomTiming = std::move(aParsed);
+		PvzpLogLn("Loaded custom credits timing: {} ({} entries)", kTimingPath, mCustomTiming.size());
+	}
+}
+
 void CreditScreen::GetTiming(CreditsTiming** theBeforeTiming, CreditsTiming** theAfterTiming, float* theFraction)
 {
 	Reanimation* aCreditsReanim = mApp->ReanimationGet(mCreditsReanimID);
@@ -543,18 +626,21 @@ void CreditScreen::GetTiming(CreditsTiming** theBeforeTiming, CreditsTiming** th
 		return;
 	}
 
-	if (aFrameCount < gCreditsTiming[0].mFrame)
+	CreditsTiming* aTimingArray = mCustomTiming.empty() ? gCreditsTiming : mCustomTiming.data();
+	const int aTimingCount = mCustomTiming.empty() ? gCreditsTimingCount : static_cast<int>(mCustomTiming.size());
+
+	if (aFrameCount < aTimingArray[0].mFrame)
 	{
 		*theBeforeTiming = nullptr;
-		*theAfterTiming = &gCreditsTiming[0];
-		*theFraction = aFrameCount / gCreditsTiming[0].mFrame;
+		*theAfterTiming = &aTimingArray[0];
+		*theFraction = (aTimingArray[0].mFrame > 0.0f) ? (aFrameCount / aTimingArray[0].mFrame) : 0.0f;
 	}
 	else
 	{
-		for (int i = 0; i < gCreditsTimingCount - 1; i++)
+		for (int i = 0; i < aTimingCount - 1; i++)
 		{
-			CreditsTiming* aTiming1 = &gCreditsTiming[i];
-			CreditsTiming* aTiming2 = &gCreditsTiming[i + 1];
+			CreditsTiming* aTiming1 = &aTimingArray[i];
+			CreditsTiming* aTiming2 = &aTimingArray[i + 1];
 			PVZP_ASSERT(aTiming1->mFrame < aTiming2->mFrame);
 
 			if (aTiming2->mFrame > aFrameCount)
@@ -566,7 +652,7 @@ void CreditScreen::GetTiming(CreditsTiming** theBeforeTiming, CreditsTiming** th
 			}
 		}
 
-		*theBeforeTiming = &gCreditsTiming[gCreditsTimingCount - 1];
+		*theBeforeTiming = &aTimingArray[aTimingCount - 1];
 		*theAfterTiming = nullptr;
 		*theFraction = 0.0f;
 	}
@@ -1624,7 +1710,10 @@ void CreditScreen::JumpToFrame(CreditsPhase thePhase, float theFrame)
 		aJumpMilliseconds += 159142;
 	}
 
-	mApp->mMusic->PlayFromOffset(MusicFile::MUSIC_FILE_CREDITS_ZOMBIES_ON_YOUR_LAWN, aMusicOffset - 900, 1.0f);
+	const MusicFile aCreditsMusic = (mApp->mMusic->mCurMusicFileMain != MusicFile::MUSIC_FILE_NONE)
+		? mApp->mMusic->mCurMusicFileMain
+		: MusicFile::MUSIC_FILE_CREDITS_ZOMBIES_ON_YOUR_LAWN;
+	mApp->mMusic->PlayFromOffset(aCreditsMusic, aMusicOffset - 900, 1.0f);
 	if (thePhase == CreditsPhase::CREDITS_END)
 	{
 		aReanim->mAnimTime = 1.0;

@@ -101,11 +101,15 @@ public:
 	bool						mMusicDisabled;
 	int32_t						mFadeOutCounter;
 	int32_t						mFadeOutDuration;
+	bool						mCustomMusicProbed[static_cast<int>(MusicTune::NUM_MUSIC_TUNES)];
+	bool						mCustomMusicLoaded[static_cast<int>(MusicTune::NUM_MUSIC_TUNES)];
 
 public:
 	Music();
 
 	static const int			MUSIC_LOADING_TASKS;
+	static bool					IsCustomMusicFile(MusicFile theMusicFile);
+	static MusicFile			GetCustomMusicFile(MusicTune theMusicTune);
 
 	void						MusicInit();
 	void						MusicDispose() { ; }
@@ -119,6 +123,7 @@ public:
 	void						GameMusicPause(bool thePause);
 	void						PlayFromOffset(MusicFile theMusicFile, int theOffset, double theVolume);
 	bool						PvzpLoadMusic(MusicFile theMusicFile, std::string_view theFileName);
+	bool						EnsureCustomMusicLoaded(MusicTune theMusicTune);
 	void						MusicTitleScreenInit();
 	void				MakeSureMusicIsPlaying(MusicTune theMusicTune);
 	void				FadeOut(int theFadeOutDuration);

@@ -433,6 +433,8 @@ public:
 	virtual void			ReadFromRegistry();
 	virtual Dialog*			NewDialog(int theDialogId, bool isModal, const std::string& theDialogHeader, const std::string& theDialogLines, const std::string& theDialogFooter, int theButtonMode);
 	virtual void			PreDisplayHook();
+	virtual bool			WantsFramebufferCapture() const { return false; }
+	virtual void			OnFramebufferCaptured(const uint8_t* /*theRgbData*/, int /*theWidth*/, int /*theHeight*/) {}
 
 	// Public methods
 	virtual void			BeginPopup();

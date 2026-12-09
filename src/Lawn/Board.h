@@ -369,6 +369,10 @@ public:
 	Zombie*							ZombieHitTest(int theMouseX, int theMouseY);
 	void							KillAllPlantsInRadius(int theX, int theY, int theRadius);
 	Plant*							GetPumpkinAt(int theGridX, int theGridY);
+	Plant*							GetCobCannonProtectingPumpkin(Plant* theCobCannon, bool thePreferRight = true, int theSkipLadderCol = -1);
+	int								CountPlantByFusion(PlantFusionType theFusion);
+	int								GetFusionCost(PlantFusionType theFusion);
+	Plant*							FindFusionTargetAt(int theGridX, int theGridY, SeedType theCatalyst, PlantFusionType& outFusion);
 	Plant*							GetFlowerPotAt(int theGridX, int theGridY);
 	static bool						CanZombieSpawnOnLevel(ZombieType theZombieType, int theLevel);
 	bool							IsZombieWaveDistributionOk();

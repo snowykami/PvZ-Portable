@@ -1113,6 +1113,18 @@ enum SeedType : int32_t
 	NUM_SEEDS_IN_CHOOSER = 49,
 	SEED_NONE = -1
 };
+enum PlantFusionType : int32_t
+{
+	FUSION_NONE = 0,
+	FUSION_MAGMA_SPIKEROCK = 1,   // Jalapeno on Spikerock (125 + 75/copy)
+	FUSION_FROST_CANNON = 2,      // Ice-shroom on Cob Cannon (150 + 100/copy)
+	FUSION_STORM_SHROOM = 3,      // Magnet-shroom on Gloom-shroom (150 + 75/copy)
+	FUSION_SOLAR_NUT = 4,         // Sunflower on Tall-nut (100 + 50/copy)
+	FUSION_CHERRY_PUMPKIN = 5,    // Cherry Bomb on Pumpkin (150 + 75/copy)
+	FUSION_PRISMATIC_CATTAIL = 6, // Repeater on Cattail (200 + 100/copy)
+	FUSION_JIANSHOUQING = 7,      // Puff-shroom on Hypno-shroom (100 + 50/copy)
+	NUM_PLANT_FUSIONS
+};
 enum ShieldType : int32_t
 {
 	SHIELDTYPE_NONE,

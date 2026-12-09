@@ -219,6 +219,10 @@ public:
 	bool                    mIsAsleep;
 	bool                    mIsOnBoard;
 	bool                    mHighlighted;
+	PlantFusionType         mFusionType = PlantFusionType::FUSION_NONE;
+	int32_t                 mFusionCounter = 0;
+	int32_t                 mFusionLastHealth = 0;
+	bool                    mSuppressDeathrattle = false;
 
 public:
 	Plant();
@@ -247,6 +251,11 @@ public:
 	static bool  IsFlying(SeedType theSeedtype);
 	static bool  IsUpgrade(SeedType theSeedtype);
 	void                    UpdateAbilities();
+	void                    UpdateFusionAbility();
+	void                    TriggerFusionDeathrattle();
+	void                    RunStormShroomEMP();
+	static const char*      GetFusionCanonicalName(PlantFusionType theFusion);
+	static const char*      GetFusionDisplayName(PlantFusionType theFusion);
 	void                    Squish();
 	void                    DoRowAreaDamage(int theDamage, unsigned int theDamageFlags);
 	int                     GetDamageRangeFlags(PlantWeapon thePlantWeapon = PlantWeapon::WEAPON_PRIMARY);

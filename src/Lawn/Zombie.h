@@ -166,6 +166,8 @@ public:
 	ReanimationID                   mMoweredReanimID;
 	ReanimationID                   mZombatarHeadReanimID;
 	int32_t                         mLastPortalX;
+	int32_t                         mHallucinationWavesLeft;
+	int32_t                         mHallucinationTimer;
 
 public:
 	Zombie();
@@ -272,6 +274,8 @@ public:
 	void                 ReanimShowTrack(const char* theTrackName, int theRenderGroup);
 	void                 PlayZombieAppearSound();
 	void                            StartMindControlled();
+	void                            SummonHallucinationImps(int theCount);
+	static void                     SpawnHallucinationImps(Board* theBoard, int theCenterRow, float theCenterX, int theFromWave, int theCount);
 	bool                            IsFlying();
 	void                            DropHead(unsigned int theDamageFlags);
 	bool                            CanTargetPlant(Plant* thePlant, ZombieAttackType theAttackType);

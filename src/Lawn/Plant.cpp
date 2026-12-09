@@ -158,6 +158,10 @@ void Plant::PlantInitialize(int theGridX, int theGridY, SeedType theSeedType, Se
 	mLaunchRate = aPlantDef.mLaunchRate;
 	mSubclass = aPlantDef.mSubClass;
 	mRenderOrder = CalcRenderOrder();
+	mFusionType = PlantFusionType::FUSION_NONE;
+	mFusionCounter = 0;
+	mFusionLastHealth = mPlantHealth;
+	mSuppressDeathrattle = false;
 
 	Reanimation* aBodyReanim = nullptr;
 	if (aPlantDef.mReanimationType != ReanimationType::REANIM_NONE)
@@ -491,6 +495,7 @@ void Plant::PlantInitialize(int theGridX, int theGridY, SeedType theSeedType, Se
 		mPlantHealth *= 2;
 	}
 	mPlantMaxHealth = mPlantHealth;
+	mFusionLastHealth = mPlantHealth;
 
 	if (mSeedType != SeedType::SEED_FLOWERPOT && IsOnBoard())
 	{
@@ -661,6 +666,10 @@ void Plant::SpikeRockTakeDamage()
 	}
 	if (mPlantHealth <= 0)
 	{
+		if (mFusionType == PlantFusionType::FUSION_MAGMA_SPIKEROCK && !mSuppressDeathrattle)
+		{
+			TriggerFusionDeathrattle();
+		}
 		mApp->PlayFoley(FoleyType::FOLEY_SQUISH);
 		Die();
 	}
@@ -708,6 +717,12 @@ void Plant::DoRowAreaDamage(int theDamage, unsigned int theDamageFlags)
 					{
 						Die();
 					}
+				}
+
+				if (mFusionType == PlantFusionType::FUSION_STORM_SHROOM &&
+					(aZombie->mInPool || aZombie->mChilledCounter > 0 || aZombie->mIceTrapCounter > 0))
+				{
+					aDamage += 10;
 				}
 
 				aZombie->TakeDamage(aDamage, theDamageFlags);
@@ -980,7 +995,7 @@ void Plant::UpdateShooter()
 		}
 	}
 
-	if (mLaunchCounter == 50 && mSeedType == SeedType::SEED_CATTAIL)
+	if (mLaunchCounter == 50 && mSeedType == SeedType::SEED_CATTAIL && mFusionType != PlantFusionType::FUSION_PRISMATIC_CATTAIL)
 	{
 		FindTargetAndFire(mRow, PlantWeapon::WEAPON_PRIMARY);
 	}
@@ -1292,7 +1307,8 @@ void Plant::UpdateSpikeweed()
 		{
 			if (mStateCountdown == 70 || mStateCountdown == 32)
 			{
-				DoRowAreaDamage(20, 33U);
+				int aSpikeDamage = (mFusionType == PlantFusionType::FUSION_MAGMA_SPIKEROCK) ? 30 : 20;
+				DoRowAreaDamage(aSpikeDamage, 33U);
 			}
 		}
 		else if (mStateCountdown == 75)
@@ -2341,6 +2357,29 @@ void Plant::Squish()
 	if (mSeedType == SeedType::SEED_SQUASH && mState != PlantState::STATE_NOTREADY)
 		return;
 
+	if (mFusionType == PlantFusionType::FUSION_CHERRY_PUMPKIN && !mSuppressDeathrattle)
+	{
+		TriggerFusionDeathrattle();
+		Die();
+		return;
+	}
+	if (mFusionType == PlantFusionType::FUSION_JIANSHOUQING && !mSuppressDeathrattle && IsOnBoard())
+	{
+		mSuppressDeathrattle = true;
+		Zombie::SpawnHallucinationImps(mBoard, mRow, static_cast<float>(mX), mBoard->mCurrentWave, 2);
+		Die();
+		return;
+	}
+	if (mFusionType == PlantFusionType::FUSION_SOLAR_NUT && !mSuppressDeathrattle && IsOnBoard())
+	{
+		mSuppressDeathrattle = true;
+		int aDropCount = std::clamp(mPlantHealth / 1000, 1, 6);
+		for (int i = 0; i < aDropCount; i++)
+		{
+			mBoard->AddCoin(mX + RandRangeInt(-16, 16), mY + RandRangeInt(-12, 12), CoinType::COIN_SUN, CoinMotion::COIN_MOTION_FROM_PLANT);
+		}
+	}
+
 	mRenderOrder = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_GRAVE_STONE, mRow, 8);
 	mSquished = true;
 	mDisappearCountdown = 500;
@@ -2588,6 +2627,265 @@ void Plant::UpdateAbilities()
 			DoSpecial();
 		}
 	}
+
+	if (mFusionType != PlantFusionType::FUSION_NONE)
+	{
+		UpdateFusionAbility();
+	}
+}
+
+const char* Plant::GetFusionCanonicalName(PlantFusionType theFusionType)
+{
+	switch (theFusionType)
+	{
+	case PlantFusionType::FUSION_MAGMA_SPIKEROCK:   return "magma_spikerock";
+	case PlantFusionType::FUSION_FROST_CANNON:      return "frost_cannon";
+	case PlantFusionType::FUSION_STORM_SHROOM:      return "storm_shroom";
+	case PlantFusionType::FUSION_SOLAR_NUT:         return "solar_nut";
+	case PlantFusionType::FUSION_CHERRY_PUMPKIN:    return "cherry_pumpkin";
+	case PlantFusionType::FUSION_PRISMATIC_CATTAIL: return "prismatic_cattail";
+	case PlantFusionType::FUSION_JIANSHOUQING:      return "jianshouqing_shroom";
+	default:                                        return "";
+	}
+}
+
+const char* Plant::GetFusionDisplayName(PlantFusionType theFusionType)
+{
+	switch (theFusionType)
+	{
+	case PlantFusionType::FUSION_MAGMA_SPIKEROCK:   return "熔岩地刺王";
+	case PlantFusionType::FUSION_FROST_CANNON:      return "寒霜加农炮";
+	case PlantFusionType::FUSION_STORM_SHROOM:      return "磁暴忧郁菇";
+	case PlantFusionType::FUSION_SOLAR_NUT:         return "碰瓷聚光墙";
+	case PlantFusionType::FUSION_CHERRY_PUMPKIN:    return "樱桃南瓜头";
+	case PlantFusionType::FUSION_PRISMATIC_CATTAIL: return "虹光四连香蒲";
+	case PlantFusionType::FUSION_JIANSHOUQING:      return "见手青菇";
+	default:                                        return "";
+	}
+}
+
+void Plant::RunStormShroomEMP()
+{
+	if (!IsOnBoard())
+		return;
+
+	Rect aAttackRect = GetPlantAttackRect(PlantWeapon::WEAPON_PRIMARY);
+	struct Candidate { Zombie* z; int prio; float dist; };
+	Candidate aBest[2] = { { nullptr, -1, 1e9f }, { nullptr, -1, 1e9f } };
+
+	for (Zombie* aZombie : mBoard->mZombies)
+	{
+		if (aZombie->mDead || aZombie->mMindControlled || !aZombie->mHasHead || aZombie->IsDeadOrDying())
+			continue;
+		if (aZombie->mZombieHeight != ZombieHeight::HEIGHT_ZOMBIE_NORMAL || aZombie->mZombiePhase == ZombiePhase::PHASE_RISING_FROM_GRAVE)
+			continue;
+		if (abs(aZombie->mRow - mRow) > 1)
+			continue;
+
+		Rect aZombieRect = aZombie->GetZombieRect();
+		if (aZombieRect.mX > BOARD_WIDTH || GetRectOverlap(aAttackRect, aZombieRect) <= 0)
+			continue;
+
+		int aPrio = -1;
+		if (aZombie->mZombiePhase == ZombiePhase::PHASE_JACK_IN_THE_BOX_RUNNING)
+		{
+			aPrio = 100;
+		}
+		else if (aZombie->mZombieType == ZombieType::ZOMBIE_DIGGER && aZombie->mHasObject &&
+			(aZombie->mZombiePhase == ZombiePhase::PHASE_DIGGER_TUNNELING ||
+			 aZombie->mZombiePhase == ZombiePhase::PHASE_DIGGER_STUNNED ||
+			 aZombie->mZombiePhase == ZombiePhase::PHASE_DIGGER_WALKING))
+		{
+			aPrio = 90;
+		}
+		else if (aZombie->mShieldType == ShieldType::SHIELDTYPE_LADDER)
+		{
+			aPrio = 80;
+		}
+		else if (aZombie->mZombieType == ZombieType::ZOMBIE_POGO && aZombie->mHasObject)
+		{
+			aPrio = 70;
+		}
+		else if (aZombie->mHelmType == HelmType::HELMTYPE_PAIL ||
+			aZombie->mHelmType == HelmType::HELMTYPE_FOOTBALL ||
+			aZombie->mShieldType == ShieldType::SHIELDTYPE_DOOR)
+		{
+			aPrio = 60;
+		}
+		if (aPrio < 0)
+			continue;
+
+		float aDist = Distance2D(mX + 40.0f, mY + 40.0f, aZombieRect.mX + aZombieRect.mWidth * 0.5f, aZombieRect.mY + aZombieRect.mHeight * 0.5f);
+		Candidate aCand{ aZombie, aPrio, aDist };
+		auto better = [](const Candidate& a, const Candidate& b) {
+			if (a.z == nullptr) return false;
+			if (b.z == nullptr) return true;
+			if (a.prio != b.prio) return a.prio > b.prio;
+			return a.dist < b.dist;
+		};
+		if (better(aCand, aBest[0]))
+		{
+			aBest[1] = aBest[0];
+			aBest[0] = aCand;
+		}
+		else if (better(aCand, aBest[1]))
+		{
+			aBest[1] = aCand;
+		}
+	}
+
+	int aStripped = 0;
+	for (int i = 0; i < 2; i++)
+	{
+		Zombie* aZ = aBest[i].z;
+		if (!aZ) continue;
+
+		if (aZ->mZombiePhase == ZombiePhase::PHASE_JACK_IN_THE_BOX_RUNNING)
+		{
+			aZ->StopZombieSound();
+			aZ->PickRandomSpeed();
+			aZ->mZombiePhase = ZombiePhase::PHASE_ZOMBIE_NORMAL;
+			aZ->ReanimShowPrefix("Zombie_jackbox_box", RENDER_GROUP_HIDDEN);
+			aZ->ReanimShowPrefix("Zombie_jackbox_handle", RENDER_GROUP_HIDDEN);
+			aStripped++;
+		}
+		else if (aZ->mZombieType == ZombieType::ZOMBIE_DIGGER && aZ->mHasObject)
+		{
+			aZ->DiggerLoseAxe();
+			aStripped++;
+		}
+		else if (aZ->mShieldType == ShieldType::SHIELDTYPE_LADDER)
+		{
+			aZ->DetachShield();
+			aStripped++;
+		}
+		else if (aZ->mZombieType == ZombieType::ZOMBIE_POGO && aZ->mHasObject)
+		{
+			aZ->PogoBreak(16U);
+			aStripped++;
+		}
+		else if (aZ->mHelmType == HelmType::HELMTYPE_PAIL)
+		{
+			aZ->mHelmHealth = 0;
+			aZ->mHelmType = HelmType::HELMTYPE_NONE;
+			aZ->ReanimShowPrefix("anim_bucket", RENDER_GROUP_HIDDEN);
+			aZ->ReanimShowPrefix("anim_hair", RENDER_GROUP_NORMAL);
+			aStripped++;
+		}
+		else if (aZ->mHelmType == HelmType::HELMTYPE_FOOTBALL)
+		{
+			aZ->mHelmHealth = 0;
+			aZ->mHelmType = HelmType::HELMTYPE_NONE;
+			aZ->ReanimShowPrefix("zombie_football_helmet", RENDER_GROUP_HIDDEN);
+			aZ->ReanimShowPrefix("anim_hair", RENDER_GROUP_NORMAL);
+			aStripped++;
+		}
+		else if (aZ->mShieldType == ShieldType::SHIELDTYPE_DOOR)
+		{
+			aZ->DetachShield();
+			aZ->mZombiePhase = ZombiePhase::PHASE_ZOMBIE_NORMAL;
+			if (!aZ->mIsEating)
+			{
+				aZ->StartWalkAnim(0);
+			}
+			aStripped++;
+		}
+	}
+
+	if (aStripped > 0)
+	{
+		mApp->PlayFoley(FoleyType::FOLEY_MAGNETSHROOM);
+		mBeghouledFlashCountdown = 30;
+		int aOrder = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, mRow, 1);
+		mApp->AddPvzpParticle(mX + 40.0f, mY + 40.0f, aOrder, ParticleEffect::PARTICLE_SEED_PACKET_PICK);
+	}
+	else
+	{
+		// Keep EMP primed so it fires promptly as soon as a metal zombie enters 3x3
+		mFusionCounter = 580;
+	}
+}
+
+void Plant::UpdateFusionAbility()
+{
+	if (!IsOnBoard())
+		return;
+
+	switch (mFusionType)
+	{
+	case PlantFusionType::FUSION_MAGMA_SPIKEROCK:
+	{
+		if (mRow >= 0 && mRow < MAX_GRID_SIZE_Y && mBoard->mIceTimer[mRow] > 1)
+		{
+			mBoard->mIceTimer[mRow] = 1;
+		}
+		break;
+	}
+	case PlantFusionType::FUSION_STORM_SHROOM:
+	{
+		mFusionCounter++;
+		if (mFusionCounter >= 600)
+		{
+			mFusionCounter = 0;
+			RunStormShroomEMP();
+		}
+		break;
+	}
+	case PlantFusionType::FUSION_SOLAR_NUT:
+	{
+		if (!mBoard->HasLevelAwardDropped())
+		{
+			mFusionCounter++;
+			if (mFusionCounter >= 3600)
+			{
+				mFusionCounter = 0;
+				mBoard->AddCoin(mX, mY, CoinType::COIN_SUN, CoinMotion::COIN_MOTION_FROM_PLANT);
+			}
+		}
+		if (mPlantHealth > mFusionLastHealth)
+		{
+			mFusionLastHealth = mPlantHealth;
+		}
+		while (mFusionLastHealth - mPlantHealth >= 500)
+		{
+			mFusionLastHealth -= 500;
+			mBoard->AddCoin(mX + RandRangeInt(-8, 8), mY + RandRangeInt(-6, 6), CoinType::COIN_SUN, CoinMotion::COIN_MOTION_FROM_PLANT);
+		}
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+void Plant::TriggerFusionDeathrattle()
+{
+	if (mSuppressDeathrattle || !IsOnBoard())
+		return;
+
+	mSuppressDeathrattle = true;
+	if (mFusionType == PlantFusionType::FUSION_MAGMA_SPIKEROCK)
+	{
+		mApp->PlayFoley(FoleyType::FOLEY_JALAPENO_IGNITE);
+		mApp->PlayFoley(FoleyType::FOLEY_JUICY);
+		mBoard->DoFwoosh(mRow);
+		mBoard->ShakeBoard(3, -4);
+		BurnRow(mRow);
+		if (mRow >= 0 && mRow < MAX_GRID_SIZE_Y)
+		{
+			mBoard->mIceTimer[mRow] = 20;
+		}
+	}
+	else if (mFusionType == PlantFusionType::FUSION_CHERRY_PUMPKIN)
+	{
+		int aPosX = mX + mWidth / 2;
+		int aPosY = mY + mHeight / 2;
+		mApp->PlayFoley(FoleyType::FOLEY_CHERRYBOMB);
+		mApp->PlayFoley(FoleyType::FOLEY_JUICY);
+		mBoard->KillAllZombiesInRadius(mRow, aPosX, aPosY, 115, 1, true, 127);
+		mApp->AddPvzpParticle(aPosX, aPosY, static_cast<int>(RenderLayer::RENDER_LAYER_TOP), ParticleEffect::PARTICLE_POWIE);
+		mBoard->ShakeBoard(3, -4);
+	}
 }
 
 bool Plant::IsPartOfUpgradableTo(SeedType theUpgradedType)
@@ -2660,9 +2958,17 @@ void Plant::UpdateReanimColor()
 		}
 	}
 
+	PlantFusionType aPreviewFusion = PlantFusionType::FUSION_NONE;
+	bool isFusionTarget = (aSeedType != SeedType::SEED_NONE && mFusionType == PlantFusionType::FUSION_NONE &&
+		mBoard->FindFusionTargetAt(mPlantCol, mRow, aSeedType, aPreviewFusion) == this);
+
 	if (isOnGlove)
 	{
 		aColorOverride = Color(128, 128, 128);
+	}
+	else if (isFusionTarget)
+	{
+		aColorOverride = GetFlashingColor(mBoard->mMainCounter, 90);
 	}
 	else if (IsPartOfUpgradableTo(aSeedType) && mBoard->CanPlantAt(mPlantCol, mRow, aSeedType) == PLANTING_OK)
 	{
@@ -2675,6 +2981,52 @@ void Plant::UpdateReanimColor()
 	else if (mSeedType == SeedType::SEED_EXPLODE_O_NUT)
 	{
 		aColorOverride = Color(255, 64, 64);
+	}
+	else if (mFusionType != PlantFusionType::FUSION_NONE)
+	{
+		float aPhase = mBoard->mMainCounter * 0.06f;
+		switch (mFusionType)
+		{
+		case PlantFusionType::FUSION_MAGMA_SPIKEROCK:
+		{
+			int aGlow = static_cast<int>(125.0f + 35.0f * sinf(aPhase));
+			aColorOverride = Color(255, aGlow, 75);
+			break;
+		}
+		case PlantFusionType::FUSION_FROST_CANNON:
+			aColorOverride = Color(145, 225, 255);
+			break;
+		case PlantFusionType::FUSION_STORM_SHROOM:
+		{
+			int aPulse = static_cast<int>(165.0f + 30.0f * sinf(aPhase * 1.3f));
+			aColorOverride = Color(aPulse, 150, 255);
+			break;
+		}
+		case PlantFusionType::FUSION_SOLAR_NUT:
+			aColorOverride = Color(255, 228, 120);
+			break;
+		case PlantFusionType::FUSION_CHERRY_PUMPKIN:
+			aColorOverride = Color(255, 118, 118);
+			break;
+		case PlantFusionType::FUSION_PRISMATIC_CATTAIL:
+		{
+			int aR = static_cast<int>(205.0f + 50.0f * sinf(aPhase));
+			int aG = static_cast<int>(205.0f + 50.0f * sinf(aPhase + 2.094395f));
+			int aB = static_cast<int>(205.0f + 50.0f * sinf(aPhase + 4.188790f));
+			aColorOverride = Color(aR, aG, aB);
+			break;
+		}
+		case PlantFusionType::FUSION_JIANSHOUQING:
+		{
+			int aG = static_cast<int>(185.0f + 55.0f * sinf(aPhase * 1.4f));
+			int aB = static_cast<int>(215.0f + 40.0f * cosf(aPhase * 1.4f));
+			aColorOverride = Color(70, aG, aB);
+			break;
+		}
+		default:
+			aColorOverride = Color(255, 255, 255);
+			break;
+		}
 	}
 	else
 	{
@@ -2871,7 +3223,13 @@ void Plant::Update()
 		Animate();
 
 		if (mPlantHealth < 0)
+		{
+			if (mFusionType == PlantFusionType::FUSION_CHERRY_PUMPKIN && !mSuppressDeathrattle)
+			{
+				TriggerFusionDeathrattle();
+			}
 			Die();
+		}
 
 		UpdateReanim();
 	}
@@ -3236,7 +3594,10 @@ void Plant::UpdateShooting()
 	}
 	else if (mSeedType == SeedType::SEED_CATTAIL)
 	{
-		if (mShootingCounter == 19)
+		bool aShouldFire = (mFusionType == PlantFusionType::FUSION_PRISMATIC_CATTAIL)
+			? (mShootingCounter == 42 || mShootingCounter == 31 || mShootingCounter == 20 || mShootingCounter == 9)
+			: (mShootingCounter == 19);
+		if (aShouldFire)
 		{
 			Zombie* aZombie = FindTargetZombie(mRow, PlantWeapon::WEAPON_PRIMARY);
 			if (aZombie)
@@ -3403,7 +3764,7 @@ void Plant::UpdateShooting()
 		if (aBodyReanim->mLoopCount > 0)
 		{
 			mState = PlantState::STATE_COBCANNON_ARMING;
-			mStateCountdown = 3000;
+			mStateCountdown = (mFusionType == PlantFusionType::FUSION_FROST_CANNON) ? 3325 : 3000;
 			PlayBodyReanim("anim_unarmed_idle", ReanimLoopType::REANIM_LOOP, 20, aBodyReanim->mDefinition->mFPS);
 			return;
 		}
@@ -4754,6 +5115,16 @@ void Plant::Fire(Zombie* theTargetZombie, int theRow, PlantWeapon thePlantWeapon
 		aProjectile->mVelX = 2.0f;
 		aProjectile->mMotionType = ProjectileMotion::MOTION_HOMING;
 		aProjectile->mTargetZombieID = mBoard->ZombieGetID(theTargetZombie);
+		if (mFusionType == PlantFusionType::FUSION_PRISMATIC_CATTAIL)
+		{
+			aProjectile->mFusionType = PlantFusionType::FUSION_PRISMATIC_CATTAIL;
+			aProjectile->mPierceLeft = 1;
+			int aRoll = Sexy::Rand(100);
+			if (aRoll < 35)      aProjectile->mFusionBuff = 1;  // Frost
+			else if (aRoll < 55) aProjectile->mFusionBuff = 2;  // Butter
+			else if (aRoll < 80) aProjectile->mFusionBuff = 3;  // Inferno
+			else                 aProjectile->mFusionBuff = 4;  // Lucky Coin
+		}
 	}
 	else if (mSeedType == SeedType::SEED_COBCANNON)
 	{
@@ -4765,6 +5136,10 @@ void Plant::Fire(Zombie* theTargetZombie, int theRow, PlantWeapon thePlantWeapon
 		aProjectile->mVelZ = -8.0f;
 		aProjectile->mCobTargetX = mTargetX - 40;
 		aProjectile->mCobTargetRow = mBoard->PixelToGridYKeepOnBoard(mTargetX, mTargetY);
+		if (mFusionType == PlantFusionType::FUSION_FROST_CANNON)
+		{
+			aProjectile->mFusionType = PlantFusionType::FUSION_FROST_CANNON;
+		}
 	}
 }
 

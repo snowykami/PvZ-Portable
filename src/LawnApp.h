@@ -50,6 +50,7 @@ class ChallengeScreen;
 class StoreScreen;
 class AlmanacDialog;
 class TypingCheck;
+class McpServer;
 
 namespace Sexy
 {
@@ -95,6 +96,10 @@ public:
 	int								mMaxPlays;
 	int								mMaxTime;
 	bool							mEasyPlantingCheat;
+	bool							mAutoCollect;
+	bool							mRlAutoPlay = false;
+	double							mManualSpeed;
+	double							mManualSpeedAccum;
 	std::unique_ptr<PoolEffect>		mPoolEffect;
 	std::unique_ptr<ZenGarden>		mZenGarden;
 	std::unique_ptr<EffectSystem>	mEffectSystem;
@@ -105,6 +110,7 @@ public:
 	std::atomic<bool>					mCloseRequest;
 	uint32_t						mAppCounter;
 	std::unique_ptr<Music>			mMusic;
+	std::unique_ptr<McpServer>		mMcpServer;
 	ReanimationID					mCrazyDaveReanimID;
 	CrazyDaveState					mCrazyDaveState;
 	int								mCrazyDaveBlinkCounter;
@@ -210,6 +216,8 @@ public:
 	void							ModalOpen() override;
 	void							ModalClose() override;
 	void							PreDisplayHook() override;
+	bool							WantsFramebufferCapture() const override;
+	void							OnFramebufferCaptured(const uint8_t* theRgbData, int theWidth, int theHeight) override;
 	bool							ChangeDirHook(const char* theIntendedPath) override;
 	virtual bool					NeedRegister();
 	virtual void					UpdateRegisterInfo();
@@ -220,6 +228,7 @@ public:
 	void							ButtonMouseLeave(int theId) override;
 	void							ButtonMouseMove(int theId, int theX, int theY) override;
 	void							UpdateFrames() override;
+	void							StepManualSpeed(int theDelta);
 	bool							UpdateAppStep(bool* updated) override;
 	bool							UpdateApp() override;
 	bool					IsAdventureMode();

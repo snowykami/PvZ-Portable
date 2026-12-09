@@ -74,6 +74,10 @@ public:
 	int32_t                 mCobTargetRow;
 	ZombieID                mTargetZombieID;
 	int32_t                 mLastPortalX;
+	PlantFusionType         mFusionType = PlantFusionType::FUSION_NONE;
+	int32_t                 mFusionBuff = 0; // Prismatic Cattail spike buff: 1=frost, 2=butter, 3=inferno, 4=coin
+	int32_t                 mPierceLeft = 0;
+	ZombieID                mLastPiercedZombieID = ZombieID::ZOMBIEID_NULL;
 
 public:
 	Projectile();

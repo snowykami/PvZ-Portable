@@ -229,6 +229,8 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
 	mMoweredReanimID = ReanimationID::REANIMATIONID_NULL;
 	mZombatarHeadReanimID = ReanimationID::REANIMATIONID_NULL;
 	mLastPortalX = -1;
+	mHallucinationWavesLeft = 0;
+	mHallucinationTimer = 0;
 	for (int i = 0; i < MAX_ZOMBIE_FOLLOWERS; i++)
 	{
 		mFollowerZombieID[i] = ZombieID::ZOMBIEID_NULL;
@@ -4585,6 +4587,17 @@ void Zombie::UpdatePlaying()
 	PVZP_ASSERT(mBodyHealth > 0 || mZombiePhase == ZombiePhase::PHASE_BOBSLED_CRASHING);
 
 	mGroanCounter--;
+	if (mMindControlled && mHallucinationWavesLeft > 0 && mHasHead && !IsDeadOrDying() &&
+		!mBoard->HasLevelAwardDropped() && mPosX < 760.0f)
+	{
+		mHallucinationTimer--;
+		if (mHallucinationTimer <= 0)
+		{
+			mHallucinationWavesLeft--;
+			mHallucinationTimer = 700;
+			SummonHallucinationImps(2);
+		}
+	}
 	int aZombiesCount = mBoard->mZombies.mSize;
 	if (mGroanCounter == 0 && Rand(aZombiesCount) == 0 && mHasHead && mZombieType != ZombieType::ZOMBIE_BOSS && !mBoard->HasLevelAwardDropped())
 	{
@@ -4837,6 +4850,7 @@ void Zombie::AnimateChewSound()
 	{
 		if (aPlant->mSeedType == SeedType::SEED_HYPNOSHROOM && !aPlant->mIsAsleep)
 		{
+			bool aIsJianshouqing = (aPlant->mFusionType == PlantFusionType::FUSION_JIANSHOUQING);
 			mApp->PlayFoley(FoleyType::FOLEY_FLOOP);
 			aPlant->Die();
 
@@ -4847,6 +4861,13 @@ void Zombie::AnimateChewSound()
 			mVelX = 0.17f;
 			mAnimTicksPerFrame = 18;
 			UpdateAnimSpeed();
+
+			if (aIsJianshouqing)
+			{
+				SummonHallucinationImps(4);
+				mHallucinationWavesLeft = 2;
+				mHallucinationTimer = 700;
+			}
 		}
 		else if (aPlant->mSeedType == SeedType::SEED_GARLIC)
 		{
@@ -6407,6 +6428,15 @@ bool Zombie::CanTargetPlant(Plant* thePlant, ZombieAttackType theAttackType)
 
 	if (theAttackType == ZombieAttackType::ATTACKTYPE_CHEW)
 	{
+		if (thePlant->mSeedType == SeedType::SEED_COBCANNON)
+		{
+			bool aPreferRight = (mZombiePhase != ZombiePhase::PHASE_DIGGER_WALKING);
+			Plant* aCobPumpkin = mBoard->GetCobCannonProtectingPumpkin(thePlant, aPreferRight, mUseLadderCol);
+			if (aCobPumpkin && CanTargetPlant(aCobPumpkin, theAttackType))
+			{
+				return false;
+			}
+		}
 		Plant* aTopPlant = mBoard->GetTopPlantAt(thePlant->mPlantCol, thePlant->mRow, PlantPriority::TOPPLANT_EATING_ORDER);
 		if (aTopPlant != thePlant && aTopPlant && CanTargetPlant(aTopPlant, theAttackType))
 		{
@@ -6440,6 +6470,27 @@ Plant* Zombie::FindPlantTarget(ZombieAttackType theAttackType)
 			if (GetRectOverlap(aAttackRect, aPlantRect) >= 20 && CanTargetPlant(aPlant, theAttackType))
 			{
 				return aPlant;
+			}
+		}
+	}
+
+	// Relay protection: if a zombie tries to chew a Cob Cannon whose overlapped tile has no Pumpkin,
+	// redirect chewing to the surviving Pumpkin on the other half of the Cob Cannon.
+	if (theAttackType == ZombieAttackType::ATTACKTYPE_CHEW)
+	{
+		bool aPreferRight = (mZombiePhase != ZombiePhase::PHASE_DIGGER_WALKING);
+		for (Plant* aPlant : mBoard->mPlants)
+		{
+			if (aPlant->mDead || aPlant->mRow != mRow || aPlant->mSeedType != SeedType::SEED_COBCANNON)
+				continue;
+			Rect aPlantRect = aPlant->GetPlantRect();
+			if (GetRectOverlap(aAttackRect, aPlantRect) >= 20)
+			{
+				Plant* aCobPumpkin = mBoard->GetCobCannonProtectingPumpkin(aPlant, aPreferRight, mUseLadderCol);
+				if (aCobPumpkin && CanTargetPlant(aCobPumpkin, theAttackType))
+				{
+					return aCobPumpkin;
+				}
 			}
 		}
 	}
@@ -6482,6 +6533,32 @@ Zombie* Zombie::FindZombieTarget()
 
 void Zombie::SquishAllInSquare(int theX, int theY, ZombieAttackType theAttackType)
 {
+	// Cherry Pumpkin sacrifice shield: detonates 3x3 Cherry Bomb and saves inner plant (including Cob Cannon) from this crush
+	auto isCherryShield = [](Plant* p) -> bool {
+		return p != nullptr && !p->mDead && !p->mSquished && p->mFusionType == PlantFusionType::FUSION_CHERRY_PUMPKIN;
+	};
+	Plant* aCherryShield = mBoard->GetPumpkinAt(theX, theY);
+	if (!isCherryShield(aCherryShield))
+	{
+		aCherryShield = nullptr;
+		PlantsOnLawn aLawn;
+		mBoard->GetPlantsOnLawn(theX, theY, &aLawn);
+		if (aLawn.mNormalPlant && aLawn.mNormalPlant->mSeedType == SeedType::SEED_COBCANNON)
+		{
+			Plant* aRightPumpkin = mBoard->GetPumpkinAt(aLawn.mNormalPlant->mPlantCol + 1, theY);
+			Plant* aLeftPumpkin = mBoard->GetPumpkinAt(aLawn.mNormalPlant->mPlantCol, theY);
+			if (isCherryShield(aRightPumpkin))      aCherryShield = aRightPumpkin;
+			else if (isCherryShield(aLeftPumpkin))  aCherryShield = aLeftPumpkin;
+		}
+	}
+	if (aCherryShield)
+	{
+		aCherryShield->TriggerFusionDeathrattle();
+		mBoard->mPlantsEaten++;
+		aCherryShield->Die();
+		return;
+	}
+
 	for (Plant* aPlant : mBoard->mPlants)
 	{
 		if (aPlant->mDead)
@@ -7030,6 +7107,94 @@ void Zombie::StartMindControlled()
 	}
 }
 
+void Zombie::SummonHallucinationImps(int theCount)
+{
+	SpawnHallucinationImps(mBoard, mRow, mPosX, mFromWave, theCount);
+}
+
+void Zombie::SpawnHallucinationImps(Board* theBoard, int theCenterRow, float theCenterX, int theFromWave, int theCount)
+{
+	if (!theBoard || theCount <= 0)
+		return;
+
+	int aFallbackRow = -1;
+	for (int d = 0; d < MAX_GRID_SIZE_Y; d++)
+	{
+		if (theCenterRow - d >= 0 && theCenterRow - d < MAX_GRID_SIZE_Y &&
+			theBoard->RowCanHaveZombieType(theCenterRow - d, ZombieType::ZOMBIE_IMP))
+		{
+			aFallbackRow = theCenterRow - d;
+			break;
+		}
+		if (d > 0 && theCenterRow + d >= 0 && theCenterRow + d < MAX_GRID_SIZE_Y &&
+			theBoard->RowCanHaveZombieType(theCenterRow + d, ZombieType::ZOMBIE_IMP))
+		{
+			aFallbackRow = theCenterRow + d;
+			break;
+		}
+	}
+	if (aFallbackRow < 0)
+		return;
+
+	struct SpawnSlot { int row; float x; };
+	SpawnSlot aSlots[4];
+	int aNumSlots = 0;
+	if (theCount >= 4)
+	{
+		aSlots[0] = { theCenterRow - 1, theCenterX };
+		aSlots[1] = { theCenterRow + 1, theCenterX };
+		aSlots[2] = { theCenterRow,     theCenterX - 65.0f };
+		aSlots[3] = { theCenterRow,     theCenterX + 65.0f };
+		aNumSlots = 4;
+	}
+	else
+	{
+		aSlots[0] = { theCenterRow - 1, theCenterX + 20.0f };
+		aSlots[1] = { theCenterRow + 1, theCenterX + 20.0f };
+		aNumSlots = std::min(theCount, 2);
+	}
+
+	int aFallbackIdx = 0;
+	int aSpawned = 0;
+	for (int i = 0; i < aNumSlots; i++)
+	{
+		int aRow = aSlots[i].row;
+		float aX = aSlots[i].x;
+		if (aRow < 0 || aRow >= MAX_GRID_SIZE_Y || !theBoard->RowCanHaveZombieType(aRow, ZombieType::ZOMBIE_IMP))
+		{
+			aRow = aFallbackRow;
+			static constexpr float kSpread[4] = { -55.0f, 55.0f, -20.0f, 20.0f };
+			aX = theCenterX + kSpread[aFallbackIdx % 4];
+			aFallbackIdx++;
+		}
+		aX = std::clamp(aX, 40.0f, 740.0f);
+
+		Zombie* aImp = theBoard->AddZombieInRow(ZombieType::ZOMBIE_IMP, aRow, theFromWave);
+		if (!aImp)
+			continue;
+
+		aImp->mPosX = aX;
+		aImp->mPosY = aImp->GetPosYBasedOnRow(aRow);
+		aImp->SetRow(aRow);
+		aImp->mX = static_cast<int>(aImp->mPosX);
+		aImp->mY = static_cast<int>(aImp->mPosY);
+		aImp->mMindControlled = true;
+		aImp->mLastPortalX = -1;
+		aImp->mVelX = 0.25f;
+		aImp->UpdateAnimSpeed();
+
+		int aOrder = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, aRow, 1);
+		theBoard->mApp->AddPvzpParticle(aImp->mPosX + 45.0f, aImp->mPosY + 55.0f, aOrder, ParticleEffect::PARTICLE_MIND_CONTROL);
+		aSpawned++;
+	}
+
+	if (aSpawned > 0)
+	{
+		theBoard->mApp->PlayFoley(FoleyType::FOLEY_FLOOP);
+		theBoard->mApp->PlaySample(SOUND_MINDCONTROLLED);
+	}
+}
+
 void Zombie::EatPlant(Plant* thePlant)
 {
 	if (mZombiePhase == ZombiePhase::PHASE_DANCER_DANCING_IN)
@@ -7115,6 +7280,10 @@ void Zombie::EatPlant(Plant* thePlant)
 
 	if (thePlant->mPlantHealth <= 0)
 	{
+		if (thePlant->mFusionType == PlantFusionType::FUSION_CHERRY_PUMPKIN && !thePlant->mSuppressDeathrattle)
+		{
+			thePlant->TriggerFusionDeathrattle();
+		}
 		mApp->PlaySample(SOUND_GULP);
 
 		mBoard->mPlantsEaten++;

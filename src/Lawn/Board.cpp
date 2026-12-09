@@ -26,6 +26,7 @@
 #include <memory>
 #include <iterator>
 #include "Board.h"
+#include "../PvzpLib/RlAutoPlay.h"
 #include "ZenGarden.h"
 #include "Coin.h"
 #include "Plant.h"
@@ -2140,6 +2141,26 @@ Plant* Board::GetPumpkinAt(int theGridX, int theGridY)
 	return nullptr;
 }
 
+Plant* Board::GetCobCannonProtectingPumpkin(Plant* theCobCannon, bool thePreferRight, int theSkipLadderCol)
+{
+	if (!theCobCannon || theCobCannon->mDead || theCobCannon->mSeedType != SeedType::SEED_COBCANNON)
+		return nullptr;
+
+	auto isUsable = [&](Plant* p) -> bool {
+		if (!p || p->mDead || p->NotOnGround()) return false;
+		if (theSkipLadderCol >= 0 && p->mPlantCol == theSkipLadderCol && GetLadderAt(p->mPlantCol, p->mRow))
+			return false;
+		return true;
+	};
+
+	Plant* aLeft = GetPumpkinAt(theCobCannon->mPlantCol, theCobCannon->mRow);
+	Plant* aRight = GetPumpkinAt(theCobCannon->mPlantCol + 1, theCobCannon->mRow);
+	if (!isUsable(aLeft)) aLeft = nullptr;
+	if (!isUsable(aRight)) aRight = nullptr;
+
+	return thePreferRight ? (aRight ? aRight : aLeft) : (aLeft ? aLeft : aRight);
+}
+
 Plant* Board::GetFlowerPotAt(int theGridX, int theGridY)
 {
 	for (Plant* aPlant : mPlants)
@@ -2294,6 +2315,118 @@ int Board::CountPlantByType(SeedType theSeedType)
 	return aCount;
 }
 
+int Board::CountPlantByFusion(PlantFusionType theFusionType)
+{
+	if (theFusionType == PlantFusionType::FUSION_NONE)
+		return 0;
+
+	int aCount = 0;
+	for (Plant* aPlant : mPlants)
+	{
+		if (aPlant->mDead)
+			continue;
+		if (aPlant->mFusionType == theFusionType)
+		{
+			aCount++;
+		}
+	}
+	return aCount;
+}
+
+int Board::GetFusionCost(PlantFusionType theFusionType)
+{
+	int aExisting = CountPlantByFusion(theFusionType);
+	switch (theFusionType)
+	{
+	case PlantFusionType::FUSION_MAGMA_SPIKEROCK:   return 125 + aExisting * 75;
+	case PlantFusionType::FUSION_FROST_CANNON:      return 150 + aExisting * 100;
+	case PlantFusionType::FUSION_STORM_SHROOM:      return 150 + aExisting * 75;
+	case PlantFusionType::FUSION_SOLAR_NUT:         return 100 + aExisting * 50;
+	case PlantFusionType::FUSION_CHERRY_PUMPKIN:    return 150 + aExisting * 75;
+	case PlantFusionType::FUSION_PRISMATIC_CATTAIL: return 200 + aExisting * 125;
+	case PlantFusionType::FUSION_JIANSHOUQING:      return 100 + aExisting * 50;
+	default:                                        return 0;
+	}
+}
+
+Plant* Board::FindFusionTargetAt(int theGridX, int theGridY, SeedType theCatalyst, PlantFusionType& theOutFusion)
+{
+	theOutFusion = PlantFusionType::FUSION_NONE;
+	if (theGridX < 0 || theGridX >= MAX_GRID_SIZE_X || theGridY < 0 || theGridY >= MAX_GRID_SIZE_Y)
+		return nullptr;
+	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN || mApp->IsIZombieLevel() || mApp->IsWallnutBowlingLevel())
+		return nullptr;
+
+	PlantsOnLawn aPlantOnLawn;
+	GetPlantsOnLawn(theGridX, theGridY, &aPlantOnLawn);
+
+	auto isReady = [](Plant* p, SeedType expected) -> bool {
+		return p != nullptr &&
+			!p->mDead &&
+			p->mSeedType == expected &&
+			p->mFusionType == PlantFusionType::FUSION_NONE &&
+			!p->NotOnGround() &&
+			p->mOnBungeeState != PlantOnBungeeState::GETTING_GRABBED_BY_BUNGEE;
+	};
+
+	switch (theCatalyst)
+	{
+	case SeedType::SEED_JALAPENO:
+		if (isReady(aPlantOnLawn.mNormalPlant, SeedType::SEED_SPIKEROCK))
+		{
+			theOutFusion = PlantFusionType::FUSION_MAGMA_SPIKEROCK;
+			return aPlantOnLawn.mNormalPlant;
+		}
+		break;
+	case SeedType::SEED_ICESHROOM:
+		if (isReady(aPlantOnLawn.mNormalPlant, SeedType::SEED_COBCANNON))
+		{
+			theOutFusion = PlantFusionType::FUSION_FROST_CANNON;
+			return aPlantOnLawn.mNormalPlant;
+		}
+		break;
+	case SeedType::SEED_MAGNETSHROOM:
+		if (isReady(aPlantOnLawn.mNormalPlant, SeedType::SEED_GLOOMSHROOM))
+		{
+			theOutFusion = PlantFusionType::FUSION_STORM_SHROOM;
+			return aPlantOnLawn.mNormalPlant;
+		}
+		break;
+	case SeedType::SEED_SUNFLOWER:
+		if (isReady(aPlantOnLawn.mNormalPlant, SeedType::SEED_TALLNUT))
+		{
+			theOutFusion = PlantFusionType::FUSION_SOLAR_NUT;
+			return aPlantOnLawn.mNormalPlant;
+		}
+		break;
+	case SeedType::SEED_CHERRYBOMB:
+		if (isReady(aPlantOnLawn.mPumpkinPlant, SeedType::SEED_PUMPKINSHELL))
+		{
+			theOutFusion = PlantFusionType::FUSION_CHERRY_PUMPKIN;
+			return aPlantOnLawn.mPumpkinPlant;
+		}
+		break;
+	case SeedType::SEED_REPEATER:
+		if (isReady(aPlantOnLawn.mNormalPlant, SeedType::SEED_CATTAIL))
+		{
+			theOutFusion = PlantFusionType::FUSION_PRISMATIC_CATTAIL;
+			return aPlantOnLawn.mNormalPlant;
+		}
+		break;
+	case SeedType::SEED_PUFFSHROOM:
+		if (isReady(aPlantOnLawn.mNormalPlant, SeedType::SEED_HYPNOSHROOM))
+		{
+			theOutFusion = PlantFusionType::FUSION_JIANSHOUQING;
+			return aPlantOnLawn.mNormalPlant;
+		}
+		break;
+	default:
+		break;
+	}
+
+	return nullptr;
+}
+
 int Board::CountEmptyPotsOrLilies(SeedType theSeedType)
 {
 	int aCount = 0;
@@ -2313,8 +2446,6 @@ bool Board::IsValidCobCannonSpotHelper(int theGridX, int theGridY)
 {
 	PlantsOnLawn aPlantOnLawn;
 	GetPlantsOnLawn(theGridX, theGridY, &aPlantOnLawn);
-	if (aPlantOnLawn.mPumpkinPlant)
-		return false;
 
 	if (aPlantOnLawn.mNormalPlant && aPlantOnLawn.mNormalPlant->mSeedType == SeedType::SEED_KERNELPULT)
 		return true;
@@ -2787,6 +2918,13 @@ PlantingReason Board::CanPlantAt(int theGridX, int theGridY, SeedType theSeedTyp
 	{
 		return PlantingReason::PLANTING_NOT_HERE;
 	}
+
+	// Rare in-field fusion: allow planting a catalyst directly onto a matching base plant
+	PlantFusionType aFusionType = PlantFusionType::FUSION_NONE;
+	if (FindFusionTargetAt(theGridX, theGridY, theSeedType, aFusionType) != nullptr)
+	{
+		return PlantingReason::PLANTING_OK;
+	}
 	Plant* aNormalPlant = aPlantOnLawn.mNormalPlant;
 	if (theSeedType == SeedType::SEED_LILYPAD || theSeedType == SeedType::SEED_TANGLEKELP || theSeedType == SeedType::SEED_SEASHROOM)
 	{
@@ -2828,10 +2966,6 @@ PlantingReason Board::CanPlantAt(int theGridX, int theGridY, SeedType theSeedTyp
 	bool aAidPurchased = mApp->mPlayerInfo->mPurchases[StoreItem::STORE_ITEM_FIRSTAID] > 0;
 	if (theSeedType == SeedType::SEED_PUMPKINSHELL)
 	{
-		if (aNormalPlant && aNormalPlant->mSeedType == SeedType::SEED_COBCANNON)
-		{
-			return PlantingReason::PLANTING_NOT_HERE;
-		}
 		if (!aPumpkinPlant)
 		{
 			return PlantingReason::PLANTING_OK;
@@ -3287,6 +3421,39 @@ void Board::UpdateToolTip(const HitResult* theHitResult)
 		}
 
 		return;
+	}
+
+	// Show fusion preview tooltip while holding a catalyst seed over a valid fusion target
+	if (!mPaused && mBoardFadeOutCounter < 0 && mApp->GetDialogCount() == 0 &&
+		(mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK || mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN))
+	{
+		SeedType aHeldSeed = GetSeedTypeInCursor();
+		int aHoverCol = PlantingPixelToGridX(aMouseX, aMouseY, aHeldSeed);
+		int aHoverRow = PlantingPixelToGridY(aMouseX, aMouseY, aHeldSeed);
+		PlantFusionType aFusion = PlantFusionType::FUSION_NONE;
+		Plant* aTarget = FindFusionTargetAt(aHoverCol, aHoverRow, aHeldSeed, aFusion);
+		if (aTarget)
+		{
+			int aFusionCost = GetFusionCost(aFusion);
+			bool aFree = mApp->mEasyPlantingCheat || HasConveyorBeltSeedBank() || mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN;
+			mToolTip->mMinLeft = 0;
+			mToolTip->mMaxBottom = BOARD_HEIGHT;
+			mToolTip->SetTitle(std::format("稀有融合：{}", Plant::GetFusionDisplayName(aFusion)));
+			mToolTip->SetLabel(aFree ? "点击免费融合升级" : std::format("融合消耗：{} 阳光（点击升级）", aFusionCost));
+			if (!aFree && !CanTakeSunMoney(aFusionCost))
+			{
+				mToolTip->SetWarningText(std::format("阳光不足（还差 {}）", aFusionCost - mSunMoney));
+			}
+			else
+			{
+				mToolTip->SetWarningText("");
+			}
+			mToolTip->mX = aTarget->mX + 40;
+			mToolTip->mY = aTarget->mY + 95;
+			mToolTip->mCenter = true;
+			mToolTip->mVisible = true;
+			return;
+		}
 	}
 
 	if (!CanInteractWithBoardButtons())
@@ -3789,6 +3956,68 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 	ClearAdvice(AdviceType::ADVICE_PLANT_POTATOE_MINE_ON_LILY);
 	ClearAdvice(AdviceType::ADVICE_SURVIVE_FLAGS);
 
+	// Rare in-field fusion: upgrade an existing base plant in-place using a catalyst card
+	if (mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK || mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN)
+	{
+		PlantFusionType aFusion = PlantFusionType::FUSION_NONE;
+		Plant* aFusionTarget = FindFusionTargetAt(aGridX, aGridY, aPlantingSeedType, aFusion);
+		if (aFusionTarget)
+		{
+			int aFusionCost = GetFusionCost(aFusion);
+			bool aNeedsSun = !mApp->mEasyPlantingCheat && mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK && !HasConveyorBeltSeedBank();
+			if (aNeedsSun && !TakeSunMoney(aFusionCost))
+			{
+				mApp->PlaySample(Sexy::SOUND_BUZZER);
+				DisplayAdvice(std::format("融合{}需要 {} 阳光！", Plant::GetFusionDisplayName(aFusion), aFusionCost), MessageStyle::MESSAGE_STYLE_HINT_FAST, AdviceType::ADVICE_NONE);
+				return;
+			}
+
+			aFusionTarget->mFusionType = aFusion;
+			aFusionTarget->mFusionCounter = 0;
+			aFusionTarget->mPlantHealth = aFusionTarget->mPlantMaxHealth;
+			aFusionTarget->mFusionLastHealth = aFusionTarget->mPlantHealth;
+			aFusionTarget->mSuppressDeathrattle = false;
+
+			if ((aFusion == PlantFusionType::FUSION_FROST_CANNON || aFusion == PlantFusionType::FUSION_JIANSHOUQING) && aFusionTarget->mIsAsleep)
+			{
+				aFusionTarget->SetSleeping(false);
+			}
+			if (aFusionTarget->mSeedType == SeedType::SEED_SPIKEROCK)
+			{
+				if (Reanimation* aBodyReanim = mApp->ReanimationTryToGet(aFusionTarget->mBodyReanimID))
+				{
+					aBodyReanim->AssignRenderGroupToTrack("bigspike2", RENDER_GROUP_NORMAL);
+					aBodyReanim->AssignRenderGroupToTrack("bigspike3", RENDER_GROUP_NORMAL);
+				}
+			}
+			else if (aFusionTarget->mSeedType == SeedType::SEED_TALLNUT || aFusionTarget->mSeedType == SeedType::SEED_PUMPKINSHELL)
+			{
+				aFusionTarget->AnimateNuts();
+			}
+
+			mApp->PlayFoley(FoleyType::FOLEY_PLANT);
+			mApp->PlaySample(Sexy::SOUND_CHIME);
+			int aOrder = MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, aFusionTarget->mRow, 0);
+			mApp->AddPvzpParticle(aFusionTarget->mX + 40.0f, aFusionTarget->mY + 40.0f, aOrder, ParticleEffect::PARTICLE_PLANTING);
+			mApp->AddPvzpParticle(aFusionTarget->mX + 40.0f, aFusionTarget->mY + 40.0f, aOrder + 1, ParticleEffect::PARTICLE_SEED_PACKET_PICK);
+			DisplayAdvice(std::format("融合成功：{}！", Plant::GetFusionDisplayName(aFusion)), MessageStyle::MESSAGE_STYLE_HINT_FAST, AdviceType::ADVICE_NONE);
+
+			if (mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK)
+			{
+				mSeedBank->mSeedPackets[mCursorObject->mSeedBankIndex].WasPlanted();
+			}
+			else if (mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN)
+			{
+				Coin* aCoin = mCoins.DataArrayTryToGet(mCursorObject->mCoinID);
+				mCursorObject->mCoinID = CoinID::COINID_NULL;
+				if (aCoin) aCoin->Die();
+			}
+
+			ClearCursor();
+			return;
+		}
+	}
+
 	if (!mApp->mEasyPlantingCheat && mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK && !HasConveyorBeltSeedBank())
 	{
 		if (!TakeSunMoney(GetCurrentPlantCost(aPlantingSeedType, SeedType::SEED_NONE)))
@@ -3800,6 +4029,7 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 	// upgrades and wall-nut first aid replace the original plant
 	bool aIsAwake = false;
 	int aWakeUpCounter = 0;
+	PlantFusionType aPreservedFusion = PlantFusionType::FUSION_NONE;
 	PlantsOnLawn aPlantOnLawn;
 	GetPlantsOnLawn(aGridX, aGridY, &aPlantOnLawn);
 	Plant* aNormalPlant = aPlantOnLawn.mNormalPlant;
@@ -3811,12 +4041,15 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 			aIsAwake = !aNormalPlant->mIsAsleep;
 			aWakeUpCounter = aNormalPlant->mWakeUpCounter;
 		}
+		aNormalPlant->mSuppressDeathrattle = true;
 		aNormalPlant->Die();
 	}
 	if ((aPlantingSeedType == SeedType::SEED_WALLNUT || aPlantingSeedType == SeedType::SEED_TALLNUT) && aNormalPlant)
 	{
 		if (aNormalPlant->mSeedType == aPlantingSeedType)
 		{
+			aPreservedFusion = aNormalPlant->mFusionType;
+			aNormalPlant->mSuppressDeathrattle = true;
 			aNormalPlant->Die();
 		}
 	}
@@ -3824,6 +4057,8 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 	{
 		if (aPumpkinPlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
 		{
+			aPreservedFusion = aPumpkinPlant->mFusionType;
+			aPumpkinPlant->mSuppressDeathrattle = true;
 			aPumpkinPlant->Die();
 		}
 	}
@@ -3832,6 +4067,7 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 		Plant* aRightPlant = GetTopPlantAt(aGridX + 1, aGridY, PlantPriority::TOPPLANT_ONLY_NORMAL_POSITION);
 		if (aRightPlant)
 		{
+			aRightPlant->mSuppressDeathrattle = true;
 			aRightPlant->Die();
 		}
 	}
@@ -3839,10 +4075,12 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 	{
 		if (aPlantOnLawn.mUnderPlant)
 		{
+			aPlantOnLawn.mUnderPlant->mSuppressDeathrattle = true;
 			aPlantOnLawn.mUnderPlant->Die();
 		}
 		if (aNormalPlant)
 		{
+			aNormalPlant->mSuppressDeathrattle = true;
 			aNormalPlant->Die();
 		}
 	}
@@ -3857,7 +4095,12 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 	}
 	else if (mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN)
 	{
-		AddPlant(aGridX, aGridY, mCursorObject->mType, mCursorObject->mImitaterType);
+		Plant* aPlant = AddPlant(aGridX, aGridY, mCursorObject->mType, mCursorObject->mImitaterType);
+		if (aPlant && aPreservedFusion != PlantFusionType::FUSION_NONE)
+		{
+			aPlant->mFusionType = aPreservedFusion;
+			aPlant->mFusionLastHealth = aPlant->mPlantHealth;
+		}
 		Coin* aCoin = mCoins.DataArrayTryToGet(mCursorObject->mCoinID);
 		mCursorObject->mCoinID = CoinID::COINID_NULL;
 		aCoin->Die();
@@ -3872,6 +4115,11 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 		else
 		{
 			aPlant->mWakeUpCounter = aWakeUpCounter;
+		}
+		if (aPlant && aPreservedFusion != PlantFusionType::FUSION_NONE)
+		{
+			aPlant->mFusionType = aPreservedFusion;
+			aPlant->mFusionLastHealth = aPlant->mPlantHealth;
 		}
 
 		mSeedBank->mSeedPackets[mCursorObject->mSeedBankIndex].WasPlanted();
@@ -4026,6 +4274,7 @@ void Board::MouseDownWithTool(int x, int y, int theClickCount, CursorType theCur
 	{
 		mApp->PlayFoley(FoleyType::FOLEY_USE_SHOVEL);
 		mPlantsShoveled++;
+		aPlant->mSuppressDeathrattle = true;
 		aPlant->Die();
 
 		if (aPlant->mSeedType == SeedType::SEED_CATTAIL && GetTopPlantAt(aPlant->mPlantCol, aPlant->mRow, PlantPriority::TOPPLANT_ONLY_PUMPKIN))
@@ -5803,6 +6052,10 @@ void Board::Update()
 	UpdateGame();
 	UpdateFog();
 	mChallenge->Update();
+	if (mApp->mRlAutoPlay)
+	{
+		pvzp::rl::TickAutoPlay(this);
+	}
 	UpdateLevelEndSequence();
 	mPrevMouseX = mApp->mWidgetManager->mLastMouseX;
 	mPrevMouseY = mApp->mWidgetManager->mLastMouseY;
@@ -7699,6 +7952,12 @@ void Board::KeyDown(KeyCode theKey)
 {
 	DoTypingCheck(theKey);
 
+	if (theKey == KeyCode::KEYCODE_F3)
+	{
+		pvzp::rl::ToggleAutoPlay(mApp);
+		return;
+	}
+
 	if (mApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO &&
 		mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN &&
 		mApp->mGameMode != GameMode::GAMEMODE_TREE_OF_WISDOM)
@@ -7721,6 +7980,12 @@ void Board::KeyDown(KeyCode theKey)
 			mApp->DoPauseDialog();
 		}
 	}
+	else if (theKey == KeyCode::KEYCODE_F2)
+	{
+		mApp->mAutoCollect = !mApp->mAutoCollect;
+		DisplayAdvice(mApp->mAutoCollect ? "Auto-Collect: ON" : "Auto-Collect: OFF",
+			MessageStyle::MESSAGE_STYLE_HINT_TALL_FAST, AdviceType::ADVICE_NONE);
+	}
 	else if (theKey == KeyCode::KEYCODE_ESCAPE)
 	{
 		if (mCursorObject->mCursorType != CursorType::CURSOR_TYPE_NORMAL)
@@ -7741,6 +8006,17 @@ static void PvzpCrash()
 
 void Board::KeyChar(char theChar)
 {
+	if (theChar == '-' || theChar == '=')
+	{
+		mApp->StepManualSpeed(theChar == '=' ? 1 : -1);
+		return;
+	}
+	if (!mApp->mDebugKeysEnabled && theChar == '0')
+	{
+		mApp->StepManualSpeed(0);
+		return;
+	}
+
 	if (!mApp->mDebugKeysEnabled)
 		return;
 

@@ -1,0 +1,16 @@
+[project]
+name = "pvz-rl"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "gymnasium>=1.4.0",
+    "numpy>=2.5.5",
+    "onnx>=1.23.2",
+    "pybind11>=3.1.0",
+    "sb3-contrib>=2.9.2",
+    "stable-baselines3>=2.9.2",
+    "tensorboard>=2.22.0",
+    "torch>=2.15.0",
+]

@@ -745,6 +745,30 @@ void Coin::Update()
 	else if (!mIsBeingCollected)
 	{
 		UpdateFall();
+
+		if (!mDead && !mIsBeingCollected && mApp->mAutoCollect &&
+			mApp->mGameScene == GameScenes::SCENE_PLAYING && mBoard && !mBoard->mPaused)
+		{
+			const bool aAutoCollectable =
+				IsSun() ||
+				(IsMoney() && mCoinMotion != CoinMotion::COIN_MOTION_FROM_PRESENT) ||
+				mType == CoinType::COIN_PRESENT_PLANT ||
+				mType == CoinType::COIN_CHOCOLATE ||
+				IsPresentWithAdvice();
+			const bool aReadyToCollect =
+				(mCoinMotion == CoinMotion::COIN_MOTION_FROM_SKY || mCoinMotion == CoinMotion::COIN_MOTION_FROM_SKY_SLOW)
+					? (mCoinAge >= 50 && mPosY >= 80.0f)
+					: (mHitGround || mCoinAge >= 45);
+			if (aAutoCollectable && aReadyToCollect)
+			{
+				PlayCollectSound();
+				Collect();
+				if (mApp->IsFirstTimeAdventureMode() && mBoard->mLevel == 1 && IsSun())
+				{
+					mBoard->DisplayAdvice("[ADVICE_CLICKED_ON_SUN]", MessageStyle::MESSAGE_STYLE_TUTORIAL_LEVEL1_STAY, AdviceType::ADVICE_CLICKED_ON_SUN);
+				}
+			}
+		}
 	}
 	else
 	{

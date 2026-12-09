@@ -119,6 +119,16 @@ endif()
 option(PVZ_DEBUG "Enable PVZP_DEBUG macro to enable cheats, hidden features, etc." ${PVZ_DEBUG_DEFAULT})
 option(CONSOLE "Show console on Windows" ${WIN_CONSOLE_DEFAULT})
 option(DO_FIX_BUGS "Define PVZP_DO_FIX_BUGS macro (Community fixes for original game bugs of 1.2.0.1073 GOTY Edition)" OFF)
+if(EMSCRIPTEN OR NINTENDO_SWITCH OR ANDROID OR IOS)
+	set(ENABLE_MCP_DEFAULT OFF)
+else()
+	set(ENABLE_MCP_DEFAULT ON)
+endif()
+option(ENABLE_MCP "Enable built-in Streamable HTTP MCP server (requires nlohmann_json and cpp-httplib)" ${ENABLE_MCP_DEFAULT})
+if(EMSCRIPTEN AND ENABLE_MCP)
+	message(WARNING "ENABLE_MCP is not supported on Emscripten; disabling ENABLE_MCP.")
+	set(ENABLE_MCP OFF)
+endif()
 
 if(EMSCRIPTEN)
 	set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -sUSE_LIBJPEG=1 -sUSE_VORBIS=1 -sUSE_MPG123=1")
@@ -128,6 +138,20 @@ else()
 	find_package(ZLIB REQUIRED)
 	find_package(JPEG REQUIRED)
 	find_package(PNG REQUIRED)
+	if(ENABLE_MCP)
+		find_package(nlohmann_json CONFIG QUIET)
+		find_path(HTTPLIB_INCLUDE_DIR httplib.h)
+		if(NOT nlohmann_json_FOUND OR NOT HTTPLIB_INCLUDE_DIR)
+			message(STATUS "ENABLE_MCP disabled automatically: nlohmann_json or httplib.h not found.")
+			set(ENABLE_MCP OFF)
+		endif()
+	endif()
+endif()
+if(ENABLE_MCP)
+	file(GLOB MCP_SOURCES CONFIGURE_DEPENDS
+		src/PvzpLib/mcp/*.cpp
+	)
+	list(APPEND SOURCES ${MCP_SOURCES})
 endif()
 if(EMSCRIPTEN AND PVZP_SDL3_MIXER_SOURCE_DIR)
 	include(CMake/EmscriptenSDL3.cmake)
@@ -167,6 +191,7 @@ target_include_directories(pvz-portable PRIVATE
 target_compile_definitions(pvz-portable PRIVATE
 	$<$<BOOL:${PVZ_DEBUG}>:PVZP_DEBUG>
 	$<$<BOOL:${DO_FIX_BUGS}>:PVZP_DO_FIX_BUGS>
+	$<$<BOOL:${ENABLE_MCP}>:PVZP_ENABLE_MCP=1>
 )
 target_compile_features(pvz-portable PRIVATE cxx_std_20)
 set_target_properties(pvz-portable PROPERTIES CXX_EXTENSIONS OFF)
@@ -210,6 +235,12 @@ else()
 		ZLIB::ZLIB
 		Threads::Threads
 	)
+	if(ENABLE_MCP)
+		target_include_directories(pvz-portable PRIVATE ${HTTPLIB_INCLUDE_DIR})
+		target_link_libraries(pvz-portable PRIVATE
+			nlohmann_json::nlohmann_json
+		)
+	endif()
 endif()
 
 if (WIN32)
@@ -290,5 +321,44 @@ elseif (IOS)
 		target_sources(pvz-portable PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ios/Assets.xcassets")
 		set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/ios/Assets.xcassets"
 			PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+	endif()
+endif()
+
+option(BUILD_RL_MODULE "Build pybind11 headless RL Python extension" OFF)
+if(BUILD_RL_MODULE)
+	find_package(pybind11 CONFIG REQUIRED)
+	set(RL_SOURCES ${SOURCES})
+	list(FILTER RL_SOURCES EXCLUDE REGEX ".*/src/main\\.cpp$")
+	list(APPEND RL_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/PvzpLib/rl/PvzRlBinding.cpp")
+	pybind11_add_module(pvz_rl ${RL_SOURCES})
+	target_include_directories(pvz_rl PRIVATE
+		${PLAT_INCLUDES}
+		${OPENMPT_INCLUDE_DIR}
+		${PROJECT_BINARY_DIR}
+		${PROJECT_SOURCE_DIR}/src
+		${PROJECT_SOURCE_DIR}/src/SexyAppFramework
+	)
+	target_compile_definitions(pvz_rl PRIVATE
+		$<$<BOOL:${PVZ_DEBUG}>:PVZP_DEBUG>
+		$<$<BOOL:${DO_FIX_BUGS}>:PVZP_DO_FIX_BUGS>
+		$<$<BOOL:${ENABLE_MCP}>:PVZP_ENABLE_MCP=1>
+	)
+	target_compile_features(pvz_rl PRIVATE cxx_std_20)
+	set_target_properties(pvz_rl PROPERTIES
+		CXX_EXTENSIONS OFF
+		LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rl"
+	)
+	target_link_libraries(pvz_rl PRIVATE
+		${PVZP_SDL3_TARGET}
+		${PVZP_SDL3_MIXER_TARGET}
+		${OPENMPT_LIB}
+		PNG::PNG
+		JPEG::JPEG
+		ZLIB::ZLIB
+		Threads::Threads
+	)
+	if(ENABLE_MCP)
+		target_include_directories(pvz_rl PRIVATE ${HTTPLIB_INCLUDE_DIR})
+		target_link_libraries(pvz_rl PRIVATE nlohmann_json::nlohmann_json)
 	endif()
 endif()

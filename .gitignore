@@ -456,3 +456,13 @@ build-*/
 
 # Game recordings
 *.dmo
+
+# RL training artifacts & local builds
+build-rl/
+rl/.venv/
+rl/runs/
+rl/models/
+rl/*.so
+rl/*.pyd
+rl/__pycache__/
+rl/.pytest_cache/

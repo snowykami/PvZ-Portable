@@ -55,6 +55,89 @@ Music::Music()
 	mMusicDisabled = false;
 	mFadeOutCounter = 0;
 	mFadeOutDuration = 0;
+	for (int i = 0; i < static_cast<int>(MusicTune::NUM_MUSIC_TUNES); i++)
+	{
+		mCustomMusicProbed[i] = false;
+		mCustomMusicLoaded[i] = false;
+	}
+}
+
+static constexpr int MUSIC_FILE_CUSTOM_OFFSET = 100;
+
+bool Music::IsCustomMusicFile(MusicFile theMusicFile)
+{
+	return static_cast<int>(theMusicFile) >= MUSIC_FILE_CUSTOM_OFFSET;
+}
+
+MusicFile Music::GetCustomMusicFile(MusicTune theMusicTune)
+{
+	return static_cast<MusicFile>(MUSIC_FILE_CUSTOM_OFFSET + static_cast<int>(theMusicTune));
+}
+
+static std::string_view GetCustomMusicBaseName(MusicTune theMusicTune)
+{
+	switch (theMusicTune)
+	{
+	case MusicTune::MUSIC_TUNE_DAY_GRASSWALK:
+		return "day";
+	case MusicTune::MUSIC_TUNE_NIGHT_MOONGRAINS:
+		return "night";
+	case MusicTune::MUSIC_TUNE_POOL_WATERYGRAVES:
+		return "pool";
+	case MusicTune::MUSIC_TUNE_FOG_RIGORMORMIST:
+		return "fog";
+	case MusicTune::MUSIC_TUNE_ROOF_GRAZETHEROOF:
+		return "roof";
+	case MusicTune::MUSIC_TUNE_CHOOSE_YOUR_SEEDS:
+		return "choose_your_seeds";
+	case MusicTune::MUSIC_TUNE_TITLE_CRAZY_DAVE_MAIN_THEME:
+		return "title";
+	case MusicTune::MUSIC_TUNE_ZEN_GARDEN:
+		return "zen_garden";
+	case MusicTune::MUSIC_TUNE_PUZZLE_CEREBRAWL:
+		return "puzzle";
+	case MusicTune::MUSIC_TUNE_MINIGAME_LOONBOON:
+		return "minigame";
+	case MusicTune::MUSIC_TUNE_CONVEYER:
+		return "conveyer";
+	case MusicTune::MUSIC_TUNE_FINAL_BOSS_BRAINIAC_MANIAC:
+		return "boss";
+	case MusicTune::MUSIC_TUNE_CREDITS_ZOMBIES_ON_YOUR_LAWN:
+		return "credits";
+	default:
+		return {};
+	}
+}
+
+bool Music::EnsureCustomMusicLoaded(MusicTune theMusicTune)
+{
+	const int anIndex = static_cast<int>(theMusicTune);
+	if (mMusicInterface == nullptr || anIndex <= 0 || anIndex >= static_cast<int>(MusicTune::NUM_MUSIC_TUNES))
+		return false;
+
+	if (mCustomMusicProbed[anIndex])
+		return mCustomMusicLoaded[anIndex];
+
+	mCustomMusicProbed[anIndex] = true;
+	const std::string_view aBaseName = GetCustomMusicBaseName(theMusicTune);
+	if (aBaseName.empty())
+		return false;
+
+	static constexpr std::string_view CUSTOM_EXTENSIONS[] = { "ogg", "flac", "mp3", "opus", "wav" };
+	for (const std::string_view anExt : CUSTOM_EXTENSIONS)
+	{
+		std::string aPath = "sounds/custom/";
+		aPath += aBaseName;
+		aPath += '.';
+		aPath += anExt;
+		if (PvzpLoadMusic(GetCustomMusicFile(theMusicTune), aPath))
+		{
+			PvzpLogLn("Loaded custom music: {}", aPath);
+			mCustomMusicLoaded[anIndex] = true;
+			return true;
+		}
+	}
+	return false;
 }
 
 struct MusicLoadEntry
@@ -83,11 +166,17 @@ bool Music::PvzpLoadMusic(MusicFile theMusicFile, std::string_view theFileName)
 	if (!aFile)
 		return false;
 
-	p_fseek(aFile.get(), 0, SEEK_END);
-	const size_t aSize = p_ftell(aFile.get());
-	p_fseek(aFile.get(), 0, SEEK_SET);
+	if (p_fseek(aFile.get(), 0, SEEK_END) != 0)
+		return false;
+	const int aRawSize = p_ftell(aFile.get());
+	constexpr int kMaxAudioFileBytes = 256 * 1024 * 1024;
+	if (aRawSize <= 0 || aRawSize > kMaxAudioFileBytes)
+		return false;
+	if (p_fseek(aFile.get(), 0, SEEK_SET) != 0)
+		return false;
+	const size_t aSize = static_cast<size_t>(aRawSize);
 	std::vector<uint8_t> aData(aSize);
-	const size_t aReadSize = p_fread(aData.data(), 1, static_cast<int>(aSize), aFile.get());
+	const size_t aReadSize = p_fread(aData.data(), 1, aRawSize, aFile.get());
 	if (aReadSize != aSize)
 		return false;
 
@@ -204,10 +293,11 @@ void Music::StopAllMusic()
 
 void Music::PlayFromOffset(MusicFile theMusicFile, int theOffset, double theVolume)
 {
-	if (mCurMusicTune == MusicTune::MUSIC_TUNE_CREDITS_ZOMBIES_ON_YOUR_LAWN)
+	if (IsCustomMusicFile(theMusicFile) || mCurMusicTune == MusicTune::MUSIC_TUNE_CREDITS_ZOMBIES_ON_YOUR_LAWN)
 	{
-		const bool aNoLoop = theMusicFile == MusicFile::MUSIC_FILE_CREDITS_ZOMBIES_ON_YOUR_LAWN;
-		mMusicInterface->PlayMusic(theMusicFile, theOffset, aNoLoop);
+		const bool aNoLoop = mCurMusicTune == MusicTune::MUSIC_TUNE_CREDITS_ZOMBIES_ON_YOUR_LAWN;
+		mMusicInterface->PlayMusic(theMusicFile, IsCustomMusicFile(theMusicFile) ? 0 : theOffset, aNoLoop);
+		mMusicInterface->SetSongVolume(theMusicFile, theVolume);
 	}
 	else
 	{
@@ -226,6 +316,13 @@ void Music::PlayMusic(MusicTune theMusicTune, int theOffset, int theDrumsOffset)
 	mCurMusicFileMain = MusicFile::MUSIC_FILE_NONE;
 	mCurMusicFileDrums = MusicFile::MUSIC_FILE_NONE;
 	mCurMusicFileHihats = MusicFile::MUSIC_FILE_NONE;
+
+	if (EnsureCustomMusicLoaded(theMusicTune))
+	{
+		mCurMusicFileMain = GetCustomMusicFile(theMusicTune);
+		PlayFromOffset(mCurMusicFileMain, 0, 1.0);
+		return;
+	}
 
 	switch (theMusicTune)
 	{
@@ -360,6 +457,8 @@ void Music::UpdateMusicBurst()
 	if (mApp->mBoard == nullptr)
 		return;
 	if (mApp->mGameMode == GameMode::GAMEMODE_INTRO)
+		return;
+	if (IsCustomMusicFile(mCurMusicFileMain))
 		return;
 
 	int aBurstScheme;
@@ -583,6 +682,7 @@ void Music::GameMusicPause(bool thePause)
 		if (!mPaused && mCurMusicTune != MusicTune::MUSIC_TUNE_NONE)
 		{
 			if (mCurMusicFileMain != MusicFile::MUSIC_FILE_NONE &&
+				!IsCustomMusicFile(mCurMusicFileMain) &&
 				mCurMusicTune != MusicTune::MUSIC_TUNE_CREDITS_ZOMBIES_ON_YOUR_LAWN)
 			{
 				mPauseOffset = GetMusicOrder(mCurMusicFileMain);

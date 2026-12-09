@@ -1,8 +1,16 @@
 {
   "dependencies": [
+    {
+      "name": "cpp-httplib",
+      "platform": "!android & !ios & !wasm32"
+    },
     "libjpeg-turbo",
     "libopenmpt",
     "libpng",
+    {
+      "name": "nlohmann-json",
+      "platform": "!android & !ios & !wasm32"
+    },
     "sdl3",
     "sdl3-mixer",
     "zlib"

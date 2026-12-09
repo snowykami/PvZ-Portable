@@ -98,6 +98,10 @@ void Projectile::ProjectileInitialize(int theX, int theY, int theRenderOrder, in
 	mProjectileAge = 0;
 	mClickBackoffCounter = 0;
 	mAnimTicksPerFrame = 0;
+	mFusionType = PlantFusionType::FUSION_NONE;
+	mFusionBuff = 0;
+	mPierceLeft = 0;
+	mLastPiercedZombieID = ZombieID::ZOMBIEID_NULL;
 
 	switch (mProjectileType)
 	{
@@ -279,8 +283,14 @@ void Projectile::CheckForCollision()
 
 	if (mMotionType == ProjectileMotion::MOTION_HOMING)
 	{
+		if (mPosY > 640.0f || mPosY < -40.0f)
+		{
+			Die();
+			return;
+		}
 		Zombie* aZombie = mBoard->ZombieTryToGet(mTargetZombieID);
-		if (aZombie && aZombie->EffectedByDamage(static_cast<unsigned int>(mDamageRangeFlags)))
+		if (aZombie && mBoard->ZombieGetID(aZombie) != mLastPiercedZombieID &&
+			aZombie->EffectedByDamage(static_cast<unsigned int>(mDamageRangeFlags)))
 		{
 			Rect aProjectileRect = GetProjectileRect();
 			Rect aZombieRect = aZombie->GetZombieRect();
@@ -413,6 +423,10 @@ unsigned int Projectile::GetDamageFlags(Zombie* theZombie)
 		SetBit(aDamageFlags, static_cast<int>(DamageFlags::DAMAGE_BYPASSES_SHIELD), true);
 	}
 	else if (mMotionType == ProjectileMotion::MOTION_STAR && mVelX < 0.0f)
+	{
+		SetBit(aDamageFlags, static_cast<int>(DamageFlags::DAMAGE_BYPASSES_SHIELD), true);
+	}
+	else if (mProjectileType == ProjectileType::PROJECTILE_SPIKE && mFusionType == PlantFusionType::FUSION_PRISMATIC_CATTAIL)
 	{
 		SetBit(aDamageFlags, static_cast<int>(DamageFlags::DAMAGE_BYPASSES_SHIELD), true);
 	}
@@ -625,7 +639,41 @@ void Projectile::UpdateLobMotion()
 	else if (mProjectileType == ProjectileType::PROJECTILE_COBBIG)
 	{
 		int aBeforeGargantuarCount = mBoard->GetLiveGargantuarCount();
-		mBoard->KillAllZombiesInRadius(mRow, mPosX + 80, mPosY + 40, 115, 1, true, mDamageRangeFlags);
+		if (mFusionType == PlantFusionType::FUSION_FROST_CANNON)
+		{
+			int aCenterX = static_cast<int>(mPosX + 80);
+			int aCenterY = static_cast<int>(mPosY + 40);
+			for (Zombie* aZ : mBoard->mZombies)
+			{
+				if (aZ->mDead || !aZ->EffectedByDamage(mDamageRangeFlags))
+					continue;
+				int aRowDist = (aZ->mZombieType == ZombieType::ZOMBIE_BOSS) ? 0 : (aZ->mRow - mRow);
+				if (aRowDist < -1 || aRowDist > 1)
+					continue;
+				Rect aZRect = aZ->GetZombieRect();
+				if (GetCircleRectOverlap(aCenterX, aCenterY, 115, aZRect))
+				{
+					aZ->TakeDamage(1200, 18U);
+				}
+				if (!aZ->mDead && aZ->mBodyHealth > 0 && GetCircleRectOverlap(aCenterX, aCenterY, 200, aZRect))
+				{
+					aZ->HitIceTrap();
+					if (aZ->mIceTrapCounter > 0)
+					{
+						aZ->mIceTrapCounter = 450;
+					}
+					aZ->mChilledCounter = std::max(aZ->mChilledCounter, 1200);
+				}
+			}
+			if (Zombie* aBoss = mBoard->GetBossZombie())
+			{
+				aBoss->BossDestroyFireball();
+			}
+		}
+		else
+		{
+			mBoard->KillAllZombiesInRadius(mRow, mPosX + 80, mPosY + 40, 115, 1, true, mDamageRangeFlags);
+		}
 		int aAfterGargantuarCount = mBoard->GetLiveGargantuarCount();
 		mBoard->mGargantuarsKillsByCornCob += aBeforeGargantuarCount - aAfterGargantuarCount;
 		if (mBoard->mGargantuarsKillsByCornCob >= 2)
@@ -839,6 +887,68 @@ void Projectile::DoImpact(Zombie* theZombie)
 	{
 		unsigned int aDamageFlags = GetDamageFlags(theZombie);
 		theZombie->TakeDamage(GetProjectileDef().mDamage, aDamageFlags);
+
+		if (mProjectileType == ProjectileType::PROJECTILE_SPIKE && mFusionType == PlantFusionType::FUSION_PRISMATIC_CATTAIL)
+		{
+			if (mFusionBuff == 1)
+			{
+				// Frost: chill + 12% brief freeze
+				if (!theZombie->mDead)
+				{
+					theZombie->ApplyChill(false);
+					if (Sexy::Rand(100) < 12 && theZombie->CanBeFrozen())
+					{
+						theZombie->HitIceTrap();
+						if (theZombie->mIceTrapCounter > 0)
+						{
+							theZombie->mIceTrapCounter = 150;
+						}
+					}
+				}
+			}
+			else if (mFusionBuff == 2)
+			{
+				// Butter: stun target
+				if (!theZombie->mDead)
+				{
+					theZombie->ApplyButter();
+				}
+			}
+			else if (mFusionBuff == 3)
+			{
+				// Inferno: +20 direct bonus (shield-bypass) + 15 splash within 70px
+				theZombie->RemoveColdEffects();
+				if (!theZombie->mDead)
+				{
+					theZombie->TakeDamage(20, aDamageFlags);
+				}
+				int aHitX = static_cast<int>(mPosX + 12.0f);
+				int aHitY = static_cast<int>(mPosY + 12.0f);
+				for (Zombie* aOther : mBoard->mZombies)
+				{
+					if (aOther->mDead || aOther == theZombie || !aOther->EffectedByDamage(mDamageRangeFlags))
+						continue;
+					int aRowDiff = (aOther->mZombieType == ZombieType::ZOMBIE_BOSS) ? 0 : (aOther->mRow - mRow);
+					if (aRowDiff < -1 || aRowDiff > 1)
+						continue;
+					if (GetCircleRectOverlap(aHitX, aHitY, 70, aOther->GetZombieRect()))
+					{
+						aOther->RemoveColdEffects();
+						aOther->TakeDamage(15, aDamageFlags);
+					}
+				}
+			}
+			else if (mFusionBuff == 4)
+			{
+				// Lucky Coin: +10 bonus (shield-bypass) + silver/gold coin drop
+				if (!theZombie->mDead)
+				{
+					theZombie->TakeDamage(10, aDamageFlags);
+				}
+				CoinType aCoinType = (Sexy::Rand(20) == 0) ? CoinType::COIN_GOLD : CoinType::COIN_SILVER;
+				mBoard->AddCoin(static_cast<int>(theZombie->mPosX) + 40, static_cast<int>(theZombie->mPosY) + 40, aCoinType, CoinMotion::COIN_MOTION_COIN);
+			}
+		}
 	}
 
 	float aLastPosX = mPosX - mVelX;
@@ -857,10 +967,23 @@ void Projectile::DoImpact(Zombie* theZombie)
 	case ProjectileType::PROJECTILE_COBBIG:
 	{
 		int aRenderOrder = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_GROUND, mCobTargetRow, 2);
-		mApp->AddPvzpParticle(mPosX + 80.0f, mPosY + 40.0f, aRenderOrder, ParticleEffect::PARTICLE_BLASTMARK);
-		mApp->AddPvzpParticle(mPosX + 80.0f, mPosY + 40.0f, mRenderOrder + 1, ParticleEffect::PARTICLE_POPCORNSPLASH);
-		mApp->PlaySample(SOUND_DOOMSHROOM);
-		mBoard->ShakeBoard(3, -4);
+		if (mFusionType == PlantFusionType::FUSION_FROST_CANNON)
+		{
+			mApp->AddPvzpParticle(mPosX + 80.0f, mPosY + 40.0f, mRenderOrder + 1, ParticleEffect::PARTICLE_WINTERMELON);
+			mApp->AddPvzpParticle(mPosX + 35.0f, mPosY + 25.0f, mRenderOrder + 1, ParticleEffect::PARTICLE_WINTERMELON);
+			mApp->AddPvzpParticle(mPosX + 125.0f, mPosY + 55.0f, mRenderOrder + 1, ParticleEffect::PARTICLE_WINTERMELON);
+			mApp->AddPvzpParticle(mPosX + 80.0f, mPosY + 40.0f, static_cast<int>(RenderLayer::RENDER_LAYER_TOP), ParticleEffect::PARTICLE_ICE_TRAP);
+			mApp->PlaySample(SOUND_FROZEN);
+			mApp->PlaySample(SOUND_DOOMSHROOM);
+			mBoard->ShakeBoard(3, -4);
+		}
+		else
+		{
+			mApp->AddPvzpParticle(mPosX + 80.0f, mPosY + 40.0f, aRenderOrder, ParticleEffect::PARTICLE_BLASTMARK);
+			mApp->AddPvzpParticle(mPosX + 80.0f, mPosY + 40.0f, mRenderOrder + 1, ParticleEffect::PARTICLE_POPCORNSPLASH);
+			mApp->PlaySample(SOUND_DOOMSHROOM);
+			mBoard->ShakeBoard(3, -4);
+		}
 		break;
 	}
 	case ProjectileType::PROJECTILE_PEA:
@@ -904,6 +1027,21 @@ void Projectile::DoImpact(Zombie* theZombie)
 			theZombie->ApplyButter();
 		}
 		break;
+	case ProjectileType::PROJECTILE_SPIKE:
+		if (mFusionType == PlantFusionType::FUSION_PRISMATIC_CATTAIL)
+		{
+			if (mFusionBuff == 1)      aEffect = ParticleEffect::PARTICLE_SNOWPEA_SPLAT;
+			else if (mFusionBuff == 2) aEffect = ParticleEffect::PARTICLE_BUTTER_SPLAT;
+			else if (mFusionBuff == 3)
+			{
+				Reanimation* aFireReanim = mApp->AddReanimation(mPosX + 20.0f, mPosY - 10.0f, mRenderOrder + 1, ReanimationType::REANIM_JALAPENO_FIRE);
+				aFireReanim->mAnimTime = 0.25f;
+				aFireReanim->mAnimRate = 28.0f;
+				aFireReanim->OverrideScale(0.4f, 0.25f);
+			}
+			else if (mFusionBuff == 4) aEffect = ParticleEffect::PARTICLE_STAR_SPLAT;
+		}
+		break;
 	default:
 		break;
 	}
@@ -933,6 +1071,35 @@ void Projectile::DoImpact(Zombie* theZombie)
 		else
 		{
 			mApp->AddPvzpParticle(aSplatPosX, aSplatPosY, mRenderOrder + 1, aEffect);
+		}
+	}
+
+	if (theZombie && mPierceLeft > 0)
+	{
+		mPierceLeft--;
+		mLastPiercedZombieID = mBoard->ZombieGetID(theZombie);
+
+		Zombie* aNextTarget = nullptr;
+		float aBestDist = 1e9f;
+		for (Zombie* aOther : mBoard->mZombies)
+		{
+			if (aOther->mDead || aOther->mMindControlled || aOther == theZombie)
+				continue;
+			if (!aOther->EffectedByDamage(static_cast<unsigned int>(mDamageRangeFlags)))
+				continue;
+			Rect aR = aOther->GetZombieRect();
+			float aDist = Distance2D(mPosX + mWidth * 0.5f, mPosY + mHeight * 0.5f, aR.mX + aR.mWidth * 0.5f, aR.mY + aR.mHeight * 0.5f);
+			if (aDist < aBestDist)
+			{
+				aBestDist = aDist;
+				aNextTarget = aOther;
+			}
+		}
+		if (aNextTarget)
+		{
+			mTargetZombieID = mBoard->ZombieGetID(aNextTarget);
+			mProjectileAge = 15;
+			return;
 		}
 	}
 
@@ -1046,13 +1213,43 @@ void Projectile::Draw(Graphics* g)
 		PVZP_ASSERT(aProjectileDef.mImageRow < aImage->mNumRows);
 		PVZP_ASSERT(mFrame < aImage->mNumCols);
 
+		Color aTint = Color::White;
+		bool aHasTint = false;
+		if (mProjectileType == ProjectileType::PROJECTILE_COBBIG && mFusionType == PlantFusionType::FUSION_FROST_CANNON)
+		{
+			aTint = Color(130, 225, 255);
+			aHasTint = true;
+		}
+		else if (mProjectileType == ProjectileType::PROJECTILE_SPIKE && mFusionType == PlantFusionType::FUSION_PRISMATIC_CATTAIL)
+		{
+			aScale = 1.15f;
+			aHasTint = true;
+			switch (mFusionBuff)
+			{
+			case 1: aTint = Color(100, 220, 255); break;  // Frost cyan
+			case 2: aTint = Color(255, 235, 85);  break;  // Butter yellow
+			case 3: aTint = Color(255, 105, 45);  break;  // Inferno orange-red
+			case 4: aTint = Color(255, 185, 255); break;  // Lucky prismatic pink-gold
+			default: aTint = Color::White; aHasTint = false; break;
+			}
+		}
+
 		int aCelWidth = aImage->GetCelWidth();
 		int aCelHeight = aImage->GetCelHeight();
 		Rect aSrcRect(aCelWidth * mFrame, aCelHeight * aProjectileDef.mImageRow, aCelWidth, aCelHeight);
 		if (FloatApproxEqual(mRotation, 0.0f) && FloatApproxEqual(aScale, 1.0f))
 		{
 			Rect aDestRect(0, 0, aCelWidth, aCelHeight);
+			if (aHasTint)
+			{
+				g->SetColorizeImages(true);
+				g->SetColor(aTint);
+			}
 			g->DrawImageMirror(aImage, aDestRect, aSrcRect, aMirror);
+			if (aHasTint)
+			{
+				g->SetColorizeImages(false);
+			}
 		}
 		else
 		{
@@ -1060,7 +1257,7 @@ void Projectile::Draw(Graphics* g)
 			float aOffsetY = mPosZ + mPosY + aCelHeight * 0.5f;
 			SexyTransform2D aTransform;
 			PvzpScaleRotateTransformMatrix(aTransform, aOffsetX + mBoard->mX, aOffsetY + mBoard->mY, mRotation, aScale, aScale);
-			PvzpBltMatrix(g, aImage, aTransform, g->mClipRect, Color::White, g->mDrawMode, aSrcRect);
+			PvzpBltMatrix(g, aImage, aTransform, g->mClipRect, aTint, g->mDrawMode, aSrcRect);
 		}
 	}
 

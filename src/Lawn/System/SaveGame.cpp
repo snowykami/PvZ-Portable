@@ -1748,19 +1748,132 @@ static void SyncBoardBasePortable(PortableSaveContext& theContext, Board* theBoa
 	}
 }
 
+static constexpr uint32_t PORTABLE_FIELD_FUSION = 3U;
+
+static void SyncZombieHallucinationPortable(PortableSaveContext& theContext, Zombie& theZombie)
+{
+	theContext.SyncInt32(theZombie.mHallucinationWavesLeft);
+	theContext.SyncInt32(theZombie.mHallucinationTimer);
+}
+
 static void SyncZombiesPortable(PortableSaveContext& theContext, Board* theBoard)
 {
-	SyncDataArrayObjectsTLV(theContext, theBoard->mZombies, SyncZombieTailPortable);
+	SyncDataArrayPortableTLV(theContext, theBoard->mZombies,
+		[&](std::vector<uint8_t>& aOut, Zombie& anItem)
+		{
+			WriteGameObjectField(aOut, 1U, anItem);
+			AppendFieldWithSync(aOut, PORTABLE_FIELD_TAIL, [&](PortableSaveContext& c){ SyncZombieTailPortable(c, anItem); });
+			if (anItem.mHallucinationWavesLeft > 0 || anItem.mHallucinationTimer > 0)
+				AppendFieldWithSync(aOut, PORTABLE_FIELD_FUSION, [&](PortableSaveContext& c){ SyncZombieHallucinationPortable(c, anItem); });
+		},
+		[&](uint32_t aFieldId, const uint8_t* aData, size_t aSize, Zombie& anItem)
+		{
+			switch (aFieldId)
+			{
+			case 1U:
+				ReadGameObjectField(aData, aSize, anItem);
+				break;
+			case PORTABLE_FIELD_TAIL:
+				ApplyFieldWithSync(aData, aSize, [&](PortableSaveContext& c){ SyncZombieTailPortable(c, anItem); });
+				anItem.mHallucinationWavesLeft = 0;
+				anItem.mHallucinationTimer = 0;
+				break;
+			case PORTABLE_FIELD_FUSION:
+				ApplyFieldWithSync(aData, aSize, [&](PortableSaveContext& c){ SyncZombieHallucinationPortable(c, anItem); });
+				break;
+			default: break;
+			}
+		});
+}
+
+static void SyncPlantFusionPortable(PortableSaveContext& theContext, Plant& thePlant)
+{
+	SyncEnum32(theContext, thePlant.mFusionType);
+	theContext.SyncInt32(thePlant.mFusionCounter);
+	theContext.SyncInt32(thePlant.mFusionLastHealth);
+}
+
+static void SyncProjectileFusionPortable(PortableSaveContext& theContext, Projectile& theProjectile)
+{
+	SyncEnum32(theContext, theProjectile.mFusionType);
+	theContext.SyncInt32(theProjectile.mFusionBuff);
 }
 
 static void SyncPlantsPortable(PortableSaveContext& theContext, Board* theBoard)
 {
-	SyncDataArrayObjectsTLV(theContext, theBoard->mPlants, SyncPlantTailPortable);
+	SyncDataArrayPortableTLV(theContext, theBoard->mPlants,
+		[&](std::vector<uint8_t>& aOut, Plant& anItem)
+		{
+			WriteGameObjectField(aOut, 1U, anItem);
+			AppendFieldWithSync(aOut, PORTABLE_FIELD_TAIL, [&](PortableSaveContext& c){ SyncPlantTailPortable(c, anItem); });
+			if (anItem.mFusionType != PlantFusionType::FUSION_NONE)
+				AppendFieldWithSync(aOut, PORTABLE_FIELD_FUSION, [&](PortableSaveContext& c){ SyncPlantFusionPortable(c, anItem); });
+		},
+		[&](uint32_t aFieldId, const uint8_t* aData, size_t aSize, Plant& anItem)
+		{
+			switch (aFieldId)
+			{
+			case 1U:
+				ReadGameObjectField(aData, aSize, anItem);
+				break;
+			case PORTABLE_FIELD_TAIL:
+				ApplyFieldWithSync(aData, aSize, [&](PortableSaveContext& c){ SyncPlantTailPortable(c, anItem); });
+				anItem.mFusionType = PlantFusionType::FUSION_NONE;
+				anItem.mFusionCounter = 0;
+				anItem.mFusionLastHealth = anItem.mPlantHealth;
+				anItem.mSuppressDeathrattle = false;
+				break;
+			case PORTABLE_FIELD_FUSION:
+				ApplyFieldWithSync(aData, aSize, [&](PortableSaveContext& c){ SyncPlantFusionPortable(c, anItem); });
+				break;
+			default: break;
+			}
+		});
+}
+
+static constexpr uint32_t PORTABLE_FIELD_PROJ_PIERCE = 4U;
+
+static void SyncProjectilePiercePortable(PortableSaveContext& theContext, Projectile& theProjectile)
+{
+	theContext.SyncInt32(theProjectile.mPierceLeft);
+	SyncEnumU32(theContext, theProjectile.mLastPiercedZombieID);
 }
 
 static void SyncProjectilesPortable(PortableSaveContext& theContext, Board* theBoard)
 {
-	SyncDataArrayObjectsTLV(theContext, theBoard->mProjectiles, SyncProjectileTailPortable);
+	SyncDataArrayPortableTLV(theContext, theBoard->mProjectiles,
+		[&](std::vector<uint8_t>& aOut, Projectile& anItem)
+		{
+			WriteGameObjectField(aOut, 1U, anItem);
+			AppendFieldWithSync(aOut, PORTABLE_FIELD_TAIL, [&](PortableSaveContext& c){ SyncProjectileTailPortable(c, anItem); });
+			if (anItem.mFusionType != PlantFusionType::FUSION_NONE || anItem.mFusionBuff != 0)
+				AppendFieldWithSync(aOut, PORTABLE_FIELD_FUSION, [&](PortableSaveContext& c){ SyncProjectileFusionPortable(c, anItem); });
+			if (anItem.mPierceLeft > 0 || anItem.mLastPiercedZombieID != ZombieID::ZOMBIEID_NULL)
+				AppendFieldWithSync(aOut, PORTABLE_FIELD_PROJ_PIERCE, [&](PortableSaveContext& c){ SyncProjectilePiercePortable(c, anItem); });
+		},
+		[&](uint32_t aFieldId, const uint8_t* aData, size_t aSize, Projectile& anItem)
+		{
+			switch (aFieldId)
+			{
+			case 1U:
+				ReadGameObjectField(aData, aSize, anItem);
+				break;
+			case PORTABLE_FIELD_TAIL:
+				ApplyFieldWithSync(aData, aSize, [&](PortableSaveContext& c){ SyncProjectileTailPortable(c, anItem); });
+				anItem.mFusionType = PlantFusionType::FUSION_NONE;
+				anItem.mFusionBuff = 0;
+				anItem.mPierceLeft = 0;
+				anItem.mLastPiercedZombieID = ZombieID::ZOMBIEID_NULL;
+				break;
+			case PORTABLE_FIELD_FUSION:
+				ApplyFieldWithSync(aData, aSize, [&](PortableSaveContext& c){ SyncProjectileFusionPortable(c, anItem); });
+				break;
+			case PORTABLE_FIELD_PROJ_PIERCE:
+				ApplyFieldWithSync(aData, aSize, [&](PortableSaveContext& c){ SyncProjectilePiercePortable(c, anItem); });
+				break;
+			default: break;
+			}
+		});
 }
 
 static void SyncCoinsPortable(PortableSaveContext& theContext, Board* theBoard)

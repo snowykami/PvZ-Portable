@@ -44,6 +44,12 @@ void SexyAppBase::MakeWindow()
 		// For Wayland's icon support on the game window
 		SDL_SetHint(SDL_HINT_APP_ID, "io.github.wszqkzqk.pvz-portable");
 
+		const bool isHeadless = (std::getenv("PVZP_HEADLESS") != nullptr);
+		if (isHeadless)
+		{
+			SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
+		}
+
 #if (defined(__ANDROID__) && !defined(__TERMUX__)) || defined(__IPHONEOS__)
 		SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
@@ -55,7 +61,8 @@ void SexyAppBase::MakeWindow()
 		}
 
 		SDL_WindowFlags winFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE
-			| SDL_WINDOW_HIGH_PIXEL_DENSITY | (!mIsWindowed ? SDL_WINDOW_FULLSCREEN : 0);
+			| SDL_WINDOW_HIGH_PIXEL_DENSITY | (!mIsWindowed ? SDL_WINDOW_FULLSCREEN : 0)
+			| (isHeadless ? SDL_WINDOW_HIDDEN : 0);
 
 		// Try OpenGL ES 2.0 first (Linux, most Windows drivers, ANGLE, etc.)
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);

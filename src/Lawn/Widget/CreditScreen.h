@@ -27,6 +27,7 @@
 #include "misc/PerfTimer.h"
 #include "widget/ButtonListener.h"
 #include <memory>
+#include <vector>
 
 using namespace Sexy;
 
@@ -110,6 +111,7 @@ public:
 	double					mOriginalMusicVolume;
 	bool					mPreloaded;
 	int						mLastDrawCount;
+	std::vector<CreditsTiming>	mCustomTiming;
 
 public:
 	CreditScreen(LawnApp* theApp);
@@ -131,6 +133,7 @@ public:
 	Reanimation*			PlayReanim(int aIndex);
 	void					JumpToFrame(CreditsPhase thePhase, float theFrame);
 	void					GetTiming(CreditsTiming** theBeforeTiming, CreditsTiming** theAfterTiming, float* theFraction);
+	void					LoadCustomTiming();
 	static Reanimation*		FindSubReanim(Reanimation* theReanim, ReanimationType theReanimType);
 	void					DrawFogEffect(Graphics* g, float theTime);
 	void					UpdateBlink();

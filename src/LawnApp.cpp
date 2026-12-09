@@ -42,6 +42,7 @@
 #include "Lawn/System/Music.h"
 #include "Lawn/System/SaveGame.h"
 #include "PvzpLib/PvzpDebug.h"
+#include "PvzpLib/McpServer.h"
 #include "PvzpLib/PvzpFoley.h"
 #include "PvzpLib/Attachment.h"
 #include "Lawn/System/PlayerInfo.h"
@@ -156,6 +157,9 @@ LawnApp::LawnApp()
 	mFirstTimeGameSelector = true;
 	mGameMode = GameMode::GAMEMODE_ADVENTURE;
 	mEasyPlantingCheat = false;
+	mAutoCollect = true;
+	mManualSpeed = 1.0;
+	mManualSpeedAccum = 0.0;
 	mAutoEnable3D = true;
 	Pvzp_SWTri_AddAllDrawTriFuncs();
 	mLoadingZombiesThreadCompleted = true;
@@ -247,6 +251,10 @@ void LawnApp::Shutdown()
 
 void LawnApp::ShutdownHook()
 {
+	if (mMcpServer)
+	{
+		mMcpServer->Stop();
+	}
 	// Save mid-level game while the music is still alive, before Shutdown() stops it.
 	if (mBoard)
 	{
@@ -1582,6 +1590,38 @@ void LawnApp::UpdateFrames()
 	{
 		aUpdateCount = 20;
 	}
+	else if (mManualSpeed != 1.0 &&
+		(mGameScene == GameScenes::SCENE_PLAYING || mGameScene == GameScenes::SCENE_LEVEL_INTRO) &&
+		mBoard && !mBoard->mPaused && GetDialogCount() == 0)
+	{
+		if (mManualSpeed >= 1.0)
+		{
+			aUpdateCount = std::clamp(static_cast<int>(std::llround(mManualSpeed)), 1, 20);
+			mManualSpeedAccum = 0.0;
+		}
+		else
+		{
+			mManualSpeedAccum += mManualSpeed;
+			if (mManualSpeedAccum >= 1.0 - 1e-9)
+			{
+				aUpdateCount = 1;
+				mManualSpeedAccum = std::max(0.0, mManualSpeedAccum - 1.0);
+			}
+			else
+			{
+				aUpdateCount = 0;
+			}
+		}
+	}
+	else
+	{
+		mManualSpeedAccum = 0.0;
+	}
+
+	if (mMcpServer)
+	{
+		aUpdateCount = mMcpServer->ComputeUpdateCount(aUpdateCount);
+	}
 
 	for (int i = 0; i < aUpdateCount; i++)
 	{
@@ -1601,6 +1641,11 @@ void LawnApp::UpdateFrames()
 		mMusic->MusicUpdate();
 
 		CheckForGameEnd();
+
+		if (mMcpServer && !mMcpServer->OnAfterGameTick())
+		{
+			break;
+		}
 	}
 }
 
@@ -1729,6 +1774,44 @@ void LawnApp::LoadingThreadCompleted()
 {
 }
 
+void LawnApp::StepManualSpeed(int theDelta)
+{
+	static constexpr double kSpeedGears[] = {0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 8.0};
+	static constexpr int kNumGears = static_cast<int>(std::size(kSpeedGears));
+	static constexpr int kDefaultGear = 2; // 1.0x
+
+	int curIdx = kDefaultGear;
+	double bestDiff = 1e9;
+	for (int i = 0; i < kNumGears; ++i)
+	{
+		double diff = std::abs(mManualSpeed - kSpeedGears[i]);
+		if (diff < bestDiff)
+		{
+			bestDiff = diff;
+			curIdx = i;
+		}
+	}
+
+	int nextIdx = (theDelta == 0) ? kDefaultGear : std::clamp(curIdx + theDelta, 0, kNumGears - 1);
+	mManualSpeed = kSpeedGears[nextIdx];
+	mManualSpeedAccum = 0.0;
+
+	if (mMcpServer)
+	{
+		mMcpServer->OnManualSpeedChanged();
+	}
+
+	if (mBoard)
+	{
+		char aBuf[32];
+		if (mManualSpeed >= 1.0)
+			std::snprintf(aBuf, sizeof(aBuf), "Speed: %dx", static_cast<int>(std::llround(mManualSpeed)));
+		else
+			std::snprintf(aBuf, sizeof(aBuf), "Speed: %.2gx", mManualSpeed);
+		mBoard->DisplayAdvice(aBuf, MessageStyle::MESSAGE_STYLE_HINT_TALL_FAST, AdviceType::ADVICE_NONE);
+	}
+}
+
 void LawnApp::LoadingCompleted()
 {
 	mWidgetManager->RemoveWidget(mTitleScreen.get());
@@ -1785,6 +1868,19 @@ void LawnApp::ConfirmQuit()
 void LawnApp::PreDisplayHook()
 {
 	SexyApp::PreDisplayHook();
+}
+
+bool LawnApp::WantsFramebufferCapture() const
+{
+	return mMcpServer && mMcpServer->HasPendingScreenshot();
+}
+
+void LawnApp::OnFramebufferCaptured(const uint8_t* theRgbData, int theWidth, int theHeight)
+{
+	if (mMcpServer)
+	{
+		mMcpServer->OnFramebufferCaptured(theRgbData, theWidth, theHeight);
+	}
 }
 
 
@@ -2199,6 +2295,10 @@ PottedPlant* LawnApp::GetPottedPlantByIndex(int thePottedPlantIndex)
 
 bool LawnApp::UpdateAppStep(bool* updated)
 {
+	if (mMcpServer)
+	{
+		mMcpServer->PollMainThread();
+	}
 	if (mCloseRequest)
 	{
 		Shutdown();
@@ -3120,6 +3220,23 @@ bool LawnApp::IsTrialStageLocked()
 void LawnApp::InitHook()
 {
 	mTrialType = TrialType::TRIALTYPE_NONE;
+	if (const char* aAutoCollectEnv = std::getenv("PVZP_AUTO_COLLECT"))
+	{
+		mAutoCollect = (std::strcmp(aAutoCollectEnv, "0") != 0 && std::strcmp(aAutoCollectEnv, "false") != 0);
+	}
+	const char* aDisableMcp = std::getenv("PVZP_MCP_DISABLE");
+	if (!aDisableMcp || std::strcmp(aDisableMcp, "1") != 0)
+	{
+		uint16_t aPort = 28765;
+		if (const char* aPortEnv = std::getenv("PVZP_MCP_PORT"))
+		{
+			int aParsed = std::atoi(aPortEnv);
+			if (aParsed > 0 && aParsed <= 65535)
+				aPort = static_cast<uint16_t>(aParsed);
+		}
+		mMcpServer = std::make_unique<McpServer>(this);
+		mMcpServer->Start(aPort);
+	}
 }
 
 std::string LawnApp::GetMoneyString(int theAmount)

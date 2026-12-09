@@ -1361,6 +1361,43 @@ bool GLInterface::PreDraw()
 void GLInterface::Flush()
 {
 	GfxFlush();
+	if (mApp->WantsFramebufferCapture())
+	{
+		GLint aVp[4] = {0, 0, 0, 0};
+		glGetIntegerv(GL_VIEWPORT, aVp);
+		if (aVp[0] >= 0 && aVp[1] >= 0 && aVp[2] > 0 && aVp[3] > 0 &&
+			aVp[2] <= 8192 && aVp[3] <= 8192)
+		{
+			GLint aOldPack = 4;
+			glGetIntegerv(GL_PACK_ALIGNMENT, &aOldPack);
+			glPixelStorei(GL_PACK_ALIGNMENT, 4);
+			while (glGetError() != GL_NO_ERROR) {}
+			const size_t aPixels = static_cast<size_t>(aVp[2]) * static_cast<size_t>(aVp[3]);
+			std::vector<uint8_t> aRgba(aPixels * 4);
+			glReadPixels(aVp[0], aVp[1], aVp[2], aVp[3], GL_RGBA, GL_UNSIGNED_BYTE, aRgba.data());
+			const GLenum aErr = glGetError();
+			glPixelStorei(GL_PACK_ALIGNMENT, aOldPack);
+			if (aErr == GL_NO_ERROR)
+			{
+				std::vector<uint8_t> aRgb(aPixels * 3);
+				for (size_t i = 0; i < aPixels; ++i)
+				{
+					aRgb[i * 3 + 0] = aRgba[i * 4 + 0];
+					aRgb[i * 3 + 1] = aRgba[i * 4 + 1];
+					aRgb[i * 3 + 2] = aRgba[i * 4 + 2];
+				}
+				mApp->OnFramebufferCaptured(aRgb.data(), aVp[2], aVp[3]);
+			}
+			else
+			{
+				mApp->OnFramebufferCaptured(nullptr, 0, 0);
+			}
+		}
+		else
+		{
+			mApp->OnFramebufferCaptured(nullptr, 0, 0);
+		}
+	}
 #ifdef __SWITCH__
 	eglSwapBuffers(mApp->mWindow, mApp->mSurface);
 #else
